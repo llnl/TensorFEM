@@ -40,13 +40,12 @@ Please see [tpls/README.md](tpls/README.md) to install the third-party libraries
 
 Before starting with TensorFEM, we recommend that you are familiar with BoBa and MFEM.
 
-The [assembly example](examples/example_advection) shows how to form tensorized solvers from a bilinear form.
+The [advection example](examples/example_advection/README.md) solves a prescribed-inflow problem with explicit tensor train, explicit full, and implicit AMEn schemes. Its README describes the equations, scheme options, accuracy checks, and convergence sweep.
 Start GLVis with `glvis` in a separate terminal on the same host before using `--visualize`.
 Note - on LC systems you must launch the glvis server on the same node on which you are running the TensorFEM executable. 
 ```
-make clean
 make example_advection
-./example_advection*out --visualize  --resolution 32  --theta 5.49778714378
+./example_advection_cpu.out --visualize --resolution 8 --end_time 0.1 --theta 0.7853981633974483
 ```
 The example also saves `example_advection.mesh` and `example_advection.gf`.
 To view them without a server, run `glvis -m example_advection.mesh -g example_advection.gf`.

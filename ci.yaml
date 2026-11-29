@@ -50,10 +50,17 @@
       inputs: " "
 
   example_advection:
+    # No scheme flags run and compare all three schemes.
+    factorized_operator_n128:
+      inputs: "--resolution 128 --end_time 0.1 --amen_max_direct_solve_size 1800 --max_l2_error 0.0005 --max_implicit_difference 0.01"
+    implicit_only_cardinal:
+      inputs: "--resolution 8 --end_time 0.1 --theta 0 --implicit_tt --implicit_method backward_euler --implicit_substeps 2 --max_l2_error 0.025"
+    implicit_post_pulse:
+      inputs: "--resolution 8 --end_time 0.5 --theta 0.7853981633974483 --explicit_full --implicit_tt --max_l2_error 0.085 --max_implicit_difference 0.09"
     theta_0:
       inputs: "--resolution 8 --end_time 0.1 --theta 0 --max_l2_error 0.04"
     theta_pi_over_4:
-      inputs: "--resolution 8 --end_time 0.1 --theta 0.7853981633974483 --max_l2_error 0.04"
+      inputs: "--resolution 16 --end_time 0.1 --theta 0.7853981633974483 --implicit_method midpoint --max_l2_error 0.015 --max_implicit_difference 0.06"
     theta_pi_over_2:
       inputs: "--resolution 8 --end_time 0.1 --theta 1.5707963267948966 --max_l2_error 0.04"
     theta_3pi_over_4:
@@ -61,7 +68,7 @@
     theta_pi:
       inputs: "--resolution 8 --end_time 0.1 --theta 3.141592653589793 --max_l2_error 0.04"
     theta_5pi_over_4:
-      inputs: "--resolution 8 --end_time 0.1 --theta 3.9269908169872414 --max_l2_error 0.04"
+      inputs: "--resolution 8 --end_time 0.1 --theta 3.9269908169872414 --max_l2_error 0.04 --max_implicit_difference 0.06"
     theta_3pi_over_2:
       inputs: "--resolution 8 --end_time 0.1 --theta 4.71238898038469 --max_l2_error 0.04"
     theta_7pi_over_4:
@@ -71,4 +78,4 @@
     theta_minus_3pi_over_2:
       inputs: "--resolution 8 --end_time 0.1 --theta -4.71238898038 --max_l2_error 0.04"
     gauss_lobatto_mass_blocks:
-      inputs: "--resolution 8 --end_time 0.1 --gauss_lobatto --max_l2_error 0.04"
+      inputs: "--resolution 8 --end_time 0.1 --gauss_lobatto --max_l2_error 0.04 --max_implicit_difference 0.07"
