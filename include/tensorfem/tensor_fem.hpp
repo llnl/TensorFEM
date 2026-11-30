@@ -13,7 +13,12 @@
 
 #include "boba.hpp"
 #include "mfem.hpp"
+#include "tensor_fem_implicit.hpp"
+#include <algorithm>
+#include <cmath>
+#include <iostream>
 #include <utility>
+#include <vector>
 
 /**
  * @brief Import BoBa's size_t literal for pre-C++23 code.
@@ -192,306 +197,6 @@ boba::Vector<space, double> tensorfem_ordering_to_mfem_ordering(
 }
 
 /**
- * @brief Assemble the MFEM linear form for inflow boundary conditions.
- *
- * The direction field is supplied as an MFEM vector coefficient and the inflow
- * data as an MFEM scalar coefficient.
- *
- * MFEM's BoundaryFlowIntegrator assembles
- * `alpha / 2 * <(u . n) f, w> - beta * <abs(u . n) f, w>`, where `f` and `u`
- * are the supplied scalar and vector coefficients and `w` is the scalar test
- * function. The linear form for this DG discretization is obtained with
- * `alpha = -1` and `beta = -0.5`.
- *
- * @tparam velocity_coeff_t MFEM-compatible vector coefficient type.
- * @tparam inflow_coeff_t MFEM-compatible scalar coefficient type.
- * @param fes Finite element space for the linear form.
- * @param vfc Velocity or direction coefficient.
- * @param inflow_coeff Prescribed inflow boundary data.
- * @return Assembled MFEM right-hand-side vector.
- */
-template<typename velocity_coeff_t, typename inflow_coeff_t>
-mfem::Vector inflow_boundary_vector_core(
-    mfem::FiniteElementSpace& fes,
-    velocity_coeff_t& vfc,
-    inflow_coeff_t& inflow_coeff)
-{
-   checkpoint();
-   mfem::LinearForm inflow_rhs(&fes);
-
-   // BoundaryFlowIntegrator coefficients for the DG inflow contribution.
-   checkpoint();
-   inflow_rhs.AddBdrFaceIntegrator(
-      new mfem::BoundaryFlowIntegrator(
-         inflow_coeff,
-         vfc,
-         -1.0,
-         -0.5));
-
-   checkpoint();
-   inflow_rhs.Assemble();
-
-   checkpoint();
-   return inflow_rhs;
-}
-
-/**
- * @brief Build a 1D BoBa inflow boundary vector from callable coefficients.
- *
- * @param fes Finite element space for the boundary linear form.
- * @param inflow_function Callable evaluated as `inflow_function(x)`.
- * @param velocity_A Callable evaluated as the 1D velocity component `A(x)`.
- * @return BoBa vector containing the assembled inflow boundary contribution.
- */
-template<typename inflow_functionlike_t, typename velocity_A_t>
-::boba::Vector<space, double> make_inflow_boundary_vector_1d(
-   mfem::FiniteElementSpace& fes,
-   const inflow_functionlike_t& inflow_function,
-   const velocity_A_t& velocity_A)
-{
-   checkpoint();
-   auto inflow_lambda = [=](const mfem::Vector& x) -> double
-   {
-      return inflow_function(x(0));
-   };
-
-   mfem::FunctionCoefficient inflow_fc(inflow_lambda);
-
-   checkpoint();
-   auto velocity_lambda = [=](const mfem::Vector& x, mfem::Vector& y) -> void
-   {
-      y(0) = velocity_A(x(0));
-   };
-
-   mfem::VectorFunctionCoefficient vfc(1, velocity_lambda);
-
-   checkpoint();
-   auto mfem_rhs = inflow_boundary_vector_core(fes, vfc, inflow_fc);
-
-   checkpoint();
-   return vector_to_boba_vector(mfem_rhs);
-}
-
-/**
- * @brief Build a 2D BoBa inflow boundary vector in TensorFEM ordering.
- *
- * The MFEM linear form is assembled first, copied to BoBa, and then permuted
- * from MFEM ordering to TensorFEM ordering.
- *
- * @param fes Finite element space for the boundary linear form.
- * @param inflow_function Callable evaluated as `inflow_function(x, y)`.
- * @param velocity_A Callable evaluated as the x velocity component `A(x, y)`.
- * @param velocity_B Callable evaluated as the y velocity component `B(x, y)`.
- * @param feOrder Polynomial order of the finite element basis.
- * @param Nx Number of elements in the first logical direction.
- * @param Ny Number of elements in the second logical direction.
- * @return BoBa vector containing the assembled inflow boundary contribution.
- */
-template<typename inflow_functionlike_t, typename velocity_A_t, typename velocity_B_t>
-::boba::Vector<space, double> make_inflow_boundary_vector_2d(
-   mfem::FiniteElementSpace& fes,
-   const inflow_functionlike_t& inflow_function,
-   const velocity_A_t& velocity_A,
-   const velocity_B_t& velocity_B,
-   size_t feOrder,
-   size_t Nx,
-   size_t Ny)
-{
-   checkpoint();
-   auto inflow_lambda = [=](const mfem::Vector& x) -> double
-   {
-      return inflow_function(x(0), x(1));
-   };
-   mfem::FunctionCoefficient inflow_fc(inflow_lambda);
-
-   checkpoint();
-   auto velocity_lambda = [=](const mfem::Vector& x, mfem::Vector& y) -> void
-   {
-      y(0) = velocity_A(x(0), x(1));
-      y(1) = velocity_B(x(0), x(1));
-   };
-
-   mfem::VectorFunctionCoefficient vfc(2, velocity_lambda);
-
-   checkpoint();
-   auto mfem_rhs = inflow_boundary_vector_core(fes, vfc, inflow_fc);
-
-   checkpoint();
-   auto boba_rhs_mfem_ordering = vector_to_boba_vector(mfem_rhs);
-
-   checkpoint();
-   auto basis_size = feOrder + 1_z;
-
-   return mfem_ordering_to_tensorfem_ordering(
-      boba_rhs_mfem_ordering,
-      Nx,
-      basis_size,
-      Ny);
-}
-
-/**
- * @brief Assemble the MFEM first order derivative operator with domain and face terms.
- *
- * The operator includes the domain convection contribution plus interior and
- * boundary DG trace contributions using the supplied vector coefficient.
- *
- * MFEM's ConvectionIntegrator assembles terms of the form
- * `alpha * (Q . grad u, v)`, where `u` and `v` are the trial and test
- * variables and `Q = vfc`.
- *
- * MFEM's DGTraceIntegrator assembles terms of the form
- * `alpha * <rho_u (u . n) {v}, [w]> + beta * <rho_u abs(u . n) [v], [w]>`.
- * Here `u` and `v` are the trial and test variables and `rho` and `u` are the
- * supplied scalar and vector coefficients. The average value on a face is
- * `{v} = (v_1 + v_2) / 2`, and the jump is `[v] = v_1 - v_2` for the face
- * between elements 1 and 2. For boundary elements, `v_2 = 0`. The vector
- * coefficient `u` is assumed continuous across faces; when a scalar coefficient
- * `rho` is supplied, it is assumed discontinuous. The integrator uses the
- * upwind value `rho_u`, taken from the side into which the vector coefficient
- * `u` points. TensorFEM uses `rho_u = 1`.
- *
- * @tparam coeff_t MFEM-compatible vector coefficient type.
- * @param fes Finite element space for the bilinear form.
- * @param vfc Velocity or direction coefficient.
- * @return Sparse matrix owned by the finalized MFEM bilinear form result.
- */
-template<typename coeff_t>
-mfem::SparseMatrix L_matrix_core(
-   mfem::FiniteElementSpace& fes,
-   coeff_t& vfc)
-{
-   checkpoint();
-   checkpoint();
-   mfem::BilinearForm L_operator(&fes);
-   if(fes.GetMesh()->Dimension() > 1)
-   {
-      L_operator.SetAssemblyLevel(mfem::AssemblyLevel::FULL);
-   }
-   checkpoint();
-
-   // Domain term: alpha * (Q . grad u, v), with Q = vfc.
-   {
-      double alpha = -1.0;
-      L_operator.AddDomainIntegrator(new mfem::TransposeIntegrator(new mfem::ConvectionIntegrator(vfc, alpha), 0));
-   }
-   checkpoint();
-
-   // Interior-face term:
-   // <(u . n) {v}, [w]> + 0.5 * <abs(u . n) [v], [w]>.
-   {
-      double alpha = 1.0;
-      double beta = 0.5;
-      L_operator.AddInteriorFaceIntegrator(new mfem::DGTraceIntegrator(vfc, alpha, beta));
-   }
-   checkpoint();
-
-   // Boundary-face term uses the same upwind trace form as the interior faces.
-   {
-      double alpha = 1.0;
-      double beta = 0.5;
-      L_operator.AddBdrFaceIntegrator(new mfem::DGTraceIntegrator(vfc, alpha, beta));
-   }
-
-   checkpoint();
-   L_operator.Assemble();
-   checkpoint();
-   L_operator.Finalize();
-   checkpoint();
-
-   return L_operator.SpMat();
-}
-
-/**
- * @brief Assemble a 1D first order derivative matrix with coefficient `A(x)`.
- *
- * The resulting operator represents the x-direction contribution of a first derivative operator
- * and is returned as a full BoBa matrix.
- *
- * @param fes Finite element space for the operator.
- * @param function_A Callable evaluated as `A(x)`.
- * @param feOrder Polynomial order of the finite element basis.
- * @param Nx Number of elements in the logical direction.
- * @return BoBa matrix in 1D TensorFEM ordering.
- */
-template<typename functionlike_A_t>
-::boba::Matrix<space, double> L_matrix_1d(
-   mfem::FiniteElementSpace& fes,
-   const functionlike_A_t& function_A,
-   size_t feOrder,
-   size_t Nx)
-{
-   // convert a function call like "y = f(x)"  into "f(x, y)"
-   auto lambda_func = [=](const mfem::Vector &x, mfem::Vector &y)
-   {
-      y(0) = function_A(x(0));
-   };
-
-   mfem::VectorFunctionCoefficient vfc(1, lambda_func);
-
-   // Get mfem matrix
-   auto L_matrix_mfem_ordering = sparse_matrix_to_boba_matrix(L_matrix_core(fes, vfc));
-   auto basis_size = feOrder + 1_z;
-
-   // reshape to matrix
-   ::boba::Matrix<space, double> L_matrix_full_ordering({basis_size*Nx, basis_size*Nx});
-
-   L_matrix_full_ordering.reshape(L_matrix_mfem_ordering);
-
-   return L_matrix_full_ordering;
-}
-
-/**
- * @brief Assemble a 2D first derivative operator sparse matrix in MFEM ordering.
- *
- * The velocity field is `A(x, y)` in the x direction and `B(x, y)` in the y
- * direction, corresponding to
- * `A(x, y) * partial / partial_x + B(x, y) * partial / partial_y`. This
- * function extracts the corresponding full matrix in MFEM degree-of-freedom
- * ordering. Reading `L_matrix_1d` first may make this function easier to parse.
- *
- * @param fes Finite element space for the operator.
- * @param function_2d_A Callable evaluated as the x velocity component.
- * @param function_2d_B Callable evaluated as the y velocity component.
- * @return MFEM sparse matrix using MFEM degree-of-freedom ordering.
- */
-template<typename functionlike_A_t, typename functionlike_B_t>
-mfem::SparseMatrix L_matrix_2d_mfem(mfem::FiniteElementSpace& fes, const functionlike_A_t& function_2d_A, const functionlike_B_t& function_2d_B)
-{
-   checkpoint();
-   auto lambda_func = [=](const mfem::Vector &x, mfem::Vector &y)
-   {
-      y(0) = function_2d_A(x(0), x(1));
-      y(1) = function_2d_B(x(0), x(1));
-   };
-
-   checkpoint();
-   mfem::VectorFunctionCoefficient vfc(2, lambda_func);
-
-   // Get mfem matrix
-   checkpoint();
-   return L_matrix_core(fes, vfc);
-}
-
-/**
- * @brief Assemble a 2D first derivative matrix in TensorFEM ordering.
- *
- * This wraps `L_matrix_2d_mfem`, copies the MFEM matrix to BoBa, and permutes it
- * with `mfem_ordering_to_tensorfem_ordering`.
- *
- * @see L_matrix_2d_mfem
- * @see mfem_ordering_to_tensorfem_ordering
- */
-template<typename functionlike_A_t, typename functionlike_B_t>
-::boba::Matrix<space, double> L_matrix_2d(mfem::FiniteElementSpace& fes, const functionlike_A_t& function_2d_A, const functionlike_B_t& function_2d_B, size_t feOrder, size_t Nx, size_t Ny)
-{
-   // Get mfem matrix
-   auto L_matrix_mfem_ordering = sparse_matrix_to_boba_matrix(L_matrix_2d_mfem(fes, std::forward<const functionlike_A_t&>(function_2d_A), std::forward<const functionlike_B_t&>(function_2d_B)));
-   auto basis_size = feOrder + 1_z;
-
-   return mfem_ordering_to_tensorfem_ordering(L_matrix_mfem_ordering, Nx, basis_size, Ny);
-}
-
-/**
  * @brief Assemble an MFEM mass matrix with the supplied coefficient.
  *
  * @param fes Finite element space for the bilinear form.
@@ -590,6 +295,108 @@ template<typename functionlike_t>
    auto basis_size = feOrder + 1_z;
 
    return mfem_ordering_to_tensorfem_ordering(matrix_mfem_ordering, Nx, basis_size, Ny);
+}
+
+/**
+ * @brief Replace a DG operator K and source f with M^{-1}K and M^{-1}f.
+ *
+ * Both inputs are in MFEM degree-of-freedom ordering and are updated in place.
+ * This relies on a discontinuous space: each degree of freedom belongs to one
+ * element, so each element mass block can be inverted independently.
+ */
+inline void apply_inverse_dg_mass_blocks(
+   const mfem::FiniteElementSpace& fes, const mfem::SparseMatrix& mass,
+   boba::Matrix<boba::host_space, double>& operator_matrix, mfem::Vector& source)
+{
+   const int total_dofs = fes.GetVSize();
+   boba_always_assert_equal(operator_matrix.rows(), static_cast<size_t>(total_dofs),
+                            "Mass and operator row counts differ.");
+   boba_always_assert_equal(operator_matrix.cols(), static_cast<size_t>(total_dofs),
+                            "DG operator must be square.");
+   boba_always_assert_equal(source.Size(), total_dofs,
+                            "Mass and source sizes differ.");
+
+   auto operator_view = operator_matrix.view();
+   std::vector<bool> visited(static_cast<size_t>(total_dofs), false);
+   mfem::Array<int> dofs;
+   for (int element = 0; element < fes.GetNE(); ++element)
+   {
+      fes.GetElementDofs(element, dofs);
+      const int block_size = dofs.Size();
+      mfem::DenseMatrix local_mass(block_size);
+      mfem::DenseMatrix local_operator(block_size, total_dofs);
+      mfem::Vector local_source(block_size), updated_source(block_size);
+      for (int i = 0; i < block_size; ++i)
+      {
+         const int row = dofs[i];
+         boba_always_assert(row >= 0 && row < total_dofs,
+                            "DG mass block contains an invalid DOF.");
+         boba_always_assert(!visited[static_cast<size_t>(row)],
+                            "DG elements must have disjoint DOFs.");
+         visited[static_cast<size_t>(row)] = true;
+         local_source(i) = source(row);
+         for (int j = 0; j < block_size; ++j)
+         {
+            local_mass(i, j) = mass(row, dofs[j]);
+         }
+         for (int col = 0; col < total_dofs; ++col)
+         {
+            local_operator(i, col) = operator_view({static_cast<size_t>(row),
+                                                   static_cast<size_t>(col)});
+         }
+      }
+
+      mfem::DenseMatrixInverse inverse_mass(local_mass, true);
+      inverse_mass.Mult(local_operator);
+      inverse_mass.Mult(local_source, updated_source);
+      for (int i = 0; i < block_size; ++i)
+      {
+         const size_t row = static_cast<size_t>(dofs[i]);
+         source(dofs[i]) = updated_source(i);
+         for (int col = 0; col < total_dofs; ++col)
+         {
+            operator_view({row, static_cast<size_t>(col)}) = local_operator(i, col);
+         }
+      }
+   }
+   boba_always_assert(std::all_of(visited.begin(), visited.end(),
+                                  [](bool value) { return value; }),
+                      "Every DG DOF must belong to an element mass block.");
+}
+
+/**
+ * @brief Replace an MFEM-ordered DG vector with its elementwise M^{-1} product.
+ *
+ * The supplied mass matrix must have independent element blocks. The vector is
+ * updated in place; no global inverse is formed.
+ */
+inline void apply_inverse_dg_mass_to_vector(
+   const mfem::FiniteElementSpace& fes, const mfem::SparseMatrix& mass,
+   mfem::Vector& values)
+{
+   boba_always_assert_equal(values.Size(), fes.GetVSize(),
+                            "Mass and vector sizes differ.");
+   mfem::Array<int> dofs;
+   for (int element = 0; element < fes.GetNE(); ++element)
+   {
+      fes.GetElementDofs(element, dofs);
+      mfem::DenseMatrix local_mass(dofs.Size());
+      mfem::Vector local_values(dofs.Size()), updated_values(dofs.Size());
+      for (int i = 0; i < dofs.Size(); ++i)
+      {
+         local_values(i) = values(dofs[i]);
+         for (int j = 0; j < dofs.Size(); ++j)
+         {
+            local_mass(i, j) = mass(dofs[i], dofs[j]);
+         }
+      }
+      mfem::DenseMatrixInverse inverse_mass(local_mass, true);
+      inverse_mass.Mult(local_values, updated_values);
+      for (int i = 0; i < dofs.Size(); ++i)
+      {
+         values(dofs[i]) = updated_values(i);
+      }
+   }
 }
 
 /**
@@ -2056,3 +1863,6 @@ struct AngularDiscretization
 }
 
 }
+
+// Preserve the original tensor_fem.hpp entry point for advection constructors.
+#include "advection.hpp"

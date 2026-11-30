@@ -97,6 +97,19 @@ one third as many steps. The explicit pair should agree to tensor compression
 accuracy. Backward Euler has first-order time error, so its result can differ
 from SSP RK3 at a finite time step. SDIRK2 and midpoint have second-order
 time error, which better matches the spatial accuracy at these resolutions.
+The reusable linear tensor train step and checked AMEn solve live in
+`include/tensorfem/tensor_fem_implicit.hpp`, included by `tensor_fem.hpp`.
+Advection assembly, inflow vectors, and separable operator constructors live in
+`include/tensorfem/advection.hpp`. Its `L_matrix_*`
+constructors retain their transpose and DGTrace formulation. The example uses
+the separate nonconservative DG assembly for its spatial update and operator
+check. General mesh and mass matrix constructors and element-block mass
+inversion remain in `tensor_fem.hpp`.
+The example keeps its model in `advection_problem.hpp`, options in
+`advection_input.hpp`, operator checks in `advection_operators.hpp`, and
+time loops in `advection_explicit.hpp` and `advection_implicit.hpp`.
+`advection_verification.hpp` checks and reports the final results; the
+`example_advection.cpp` driver assembles and runs the case.
 
 ## Checks and output
 
