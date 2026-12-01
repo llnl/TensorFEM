@@ -117,6 +117,96 @@ private:
    boba::random::RandomContext random_;
 };
 
+/** @brief Checked AMEn solve for coupled block tensor-train systems. */
+class CheckedAMEnBlockSolver
+{
+public:
+   explicit CheckedAMEnBlockSolver(AMEnSolveOptions options, int random_seed)
+      : options_(options), random_(random_seed)
+   {
+      boba_always_assert(std::isfinite(options_.convergence_tolerance) &&
+                         options_.convergence_tolerance > 0.0,
+                         "Block AMEn convergence tolerance must be positive.");
+      boba_always_assert(std::isfinite(options_.max_relative_residual) &&
+                         options_.max_relative_residual > 0.0,
+                         "Block AMEn residual limit must be positive.");
+      boba_always_assert(options_.initial_sweeps > 0 &&
+                         options_.initial_sweeps <= options_.max_sweeps,
+                         "Block AMEn sweep limits are invalid.");
+      boba_always_assert(options_.kickrank > 0 && options_.max_direct_solve_size > 0,
+                         "Block AMEn enrichment and dense limit must be positive.");
+      solver_.convergence_tolerance = options_.convergence_tolerance;
+      solver_.max_sweeps = options_.initial_sweeps;
+      solver_.kickrank = options_.kickrank;
+      solver_.max_direct_solve_size = options_.max_direct_solve_size;
+   }
+
+   /** Solve a block system, checking the uncompressed global residual. */
+   template<class Operator, class BlockTrain>
+   BlockTrain solve(const Operator& lhs,
+                    const boba::Matrix<boba::host_space, size_t>& mask,
+                    BlockTrain rhs, const BlockTrain* initial_guess,
+                    AMEnSolveDiagnostics& diagnostics)
+   {
+      diagnostics = {};
+      for (size_t block = 0; block < rhs.block_size; ++block)
+      {
+         rhs(block).svd_tolerance_absolute = 0.0;
+      }
+      rhs.round();
+      const BlockTrain& guess = initial_guess == nullptr ? rhs : *initial_guess;
+      const double rhs_norm = boba::norm_frobenius(rhs);
+      const auto stage_random = random_;
+      size_t trial_sweeps = options_.initial_sweeps;
+      for (;;)
+      {
+         solver_.max_sweeps = trial_sweeps;
+         auto trial_random = stage_random;
+         BlockTrain solution = solver_.solve(lhs, rhs, guess, trial_random);
+         ++diagnostics.attempts;
+         for (size_t block = 0; block < solution.block_size; ++block)
+         {
+            solution(block).svd_tolerance_absolute = 0.0;
+         }
+         solution.round();
+         auto product = boba::apply_masked(lhs, solution, mask);
+         double residual_squared = 0.0;
+         for (size_t block = 0; block < rhs.block_size; ++block)
+         {
+            const double block_residual = boba::norm_difference_frobenius(
+               boba::flatten(product(block).decompress()),
+               boba::flatten(rhs(block).decompress()));
+            residual_squared += block_residual * block_residual;
+         }
+         const double residual = std::sqrt(residual_squared) /
+                                 std::max(rhs_norm, 1.0e-14);
+         if (std::isfinite(residual) && residual <= options_.max_relative_residual)
+         {
+            diagnostics.relative_residual = residual;
+            random_ = std::move(trial_random);
+            return solution;
+         }
+         if (trial_sweeps == options_.max_sweeps)
+         {
+            std::cerr << "Block AMEn residual=" << residual
+                      << " rhs_norm=" << rhs_norm
+                      << " sweeps=" << trial_sweeps << '\n';
+            boba_always_assert(std::isfinite(residual) &&
+                               residual <= options_.max_relative_residual,
+                               "Block AMEn failed the relative residual check.");
+         }
+         diagnostics.retried = true;
+         trial_sweeps += std::min(trial_sweeps,
+                                  options_.max_sweeps - trial_sweeps);
+      }
+   }
+
+private:
+   AMEnSolveOptions options_;
+   boba::TensorTrainAMENBlock<double> solver_;
+   boba::random::RandomContext random_;
+};
+
 /** @brief Available implicit methods for a linear system u' = A u + f(t). */
 enum class LinearImplicitMethod { backward_euler, midpoint, sdirk2 };
 

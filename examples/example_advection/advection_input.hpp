@@ -35,6 +35,7 @@ struct Parameters
   bool implicit_tt = false;
   bool gauss_lobatto = false;
   bool visualize = false;
+  size_t visualize_every = 1;
 };
 
 /**
@@ -87,7 +88,9 @@ inline Parameters parse_parameters(int argc, char* argv[])
   args.add_optional_argument(input.gauss_lobatto, "-L", "--gauss_lobatto",
                              "Use Gauss-Lobatto DG nodes (full element mass blocks).");
   args.add_optional_argument(input.visualize, "-v", "--visualize",
-                             "Show the final solution in GLVis on localhost:19916.");
+                             "Show enabled schemes during time stepping in GLVis.");
+  args.add_optional_argument(input.visualize_every, "-ve", "--visualize_every",
+                             "Show every Nth time step in GLVis (default 1).");
   args.parse_check();
 
   // Without scheme flags, run and compare all three schemes.
@@ -131,6 +134,8 @@ inline Parameters parse_parameters(int argc, char* argv[])
                      input.implicit_method == "backward_euler",
                      "Implicit method must be sdirk2, midpoint, or backward_euler.");
   boba_always_assert(input.implicit_substeps > 0, "Implicit substeps must be positive.");
+  boba_always_assert(input.visualize_every > 0,
+                     "Visualization cadence must be positive.");
   return input;
 }
 

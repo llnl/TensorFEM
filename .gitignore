@@ -46,7 +46,6 @@ install
 CAL_LIB
 
 *.gf
-*.mesh
 *.fes
 
 # other

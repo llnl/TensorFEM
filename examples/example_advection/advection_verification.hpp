@@ -168,30 +168,6 @@ inline void verify_and_report(const VerificationInputs& run)
   const double final_norm = boba::norm_frobenius(final_vector);
   boba_always_assert(std::isfinite(final_norm),
                      "Expected a finite solution driven by inflow.");
-  if (input.visualize)
-  {
-    if constexpr (tensor_fem::is_tensorfem_ci())
-    {
-      std::cerr << "GLVis visualization is disabled in this CI build.\n";
-    }
-    else
-    {
-      mfem::socketstream visualization_socket;
-      visualization_socket.open("localhost", 19916);
-      if (visualization_socket.good())
-      {
-        tensor_fem::glvis_visualize(mesh, grid_function, visualization_socket,
-                                   "Advection final solution");
-      }
-      else
-      {
-        std::cerr << "Could not connect to GLVis on localhost:19916. Start"
-                  << " `glvis` on this host before using --visualize. The solution"
-                  << " was saved to example_advection.mesh and"
-                  << " example_advection.gf.\n";
-      }
-    }
-  }
   const size_t reported_steps =
     (input.explicit_tt || input.explicit_full) ? steps : implicit_steps;
   std::cout << std::setprecision(12)

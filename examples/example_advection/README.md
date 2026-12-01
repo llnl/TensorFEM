@@ -18,14 +18,18 @@ For $r=0.3$ and pulse duration $D=0.25$ by default, the boundary value is
 $[g(x)+g(y)]P(t)$, with
 
 $$
-g(s)=\begin{cases}
+g(s)=
+\begin{cases}
 \exp\!\left(r^{-2}-(r^2-(s-0.5)^2)^{-1}\right), & |s-0.5|<r,\\
-0, & \text{otherwise},
+0, & \text{otherwise}
 \end{cases}
-\qquad
-P(t)=\begin{cases}
+$$
+
+$$
+P(t)=
+\begin{cases}
 \exp\!\left(4-[(t/D)(1-t/D)]^{-1}\right), & 0<t<D,\\
-0, & \text{otherwise}.
+0, & \text{otherwise}
 \end{cases}
 $$
 
@@ -99,6 +103,7 @@ from SSP RK3 at a finite time step. SDIRK2 and midpoint have second-order
 time error, which better matches the spatial accuracy at these resolutions.
 The reusable linear tensor train step and checked AMEn solve live in
 `include/tensorfem/tensor_fem_implicit.hpp`, included by `tensor_fem.hpp`.
+The SSP RK3 step lives in `include/tensorfem/tensor_fem_explicit.hpp`.
 Advection assembly, inflow vectors, and separable operator constructors live in
 `include/tensorfem/advection.hpp`. Its `L_matrix_*`
 constructors retain their transpose and DGTrace formulation. The example uses
@@ -143,13 +148,22 @@ The output includes time stepping runtimes for each enabled scheme and a
 separate TT setup time (`tt_compression_seconds`, including source compression
 and operator construction). For ordinary runs, the final grid
 function and mesh are saved as `example_advection.gf` and
-`example_advection.mesh`. When several schemes run, these files and
-`--visualize` show the explicit TT result first, then the explicit full
-result, then the implicit result. To view a saved solution, run:
+`example_advection.mesh`. When several schemes run, the saved grid function
+contains the first enabled result in this order: explicit TT, explicit full,
+implicit TT. To view a saved solution, run:
 
 ```sh
 glvis -m example_advection.mesh -g example_advection.gf
 ```
+
+To watch the solution evolve, start `glvis` on the same host and run the
+example with `--visualize`. Each enabled scheme gets its own window, starting
+from the zero initial state and updating after every time step. The explicit
+and implicit schemes use their respective time grids; each window title shows
+the current simulation time. `--visualize_every N`
+shows every Nth step, while still showing the initial and final states.
+Visualization is disabled in CI builds. If GLVis is unavailable, the solve
+continues and the final files are still saved.
 
 The CI build suppresses these files so cases can run concurrently.
 

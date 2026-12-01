@@ -43,7 +43,7 @@
  *     make example_advection && ./example_advection_cpu.out --theta 0.7853981633974483
  * With no scheme flags, all three schemes run and are compared. Pass scheme
  * flags to select a subset.
- * To display the final solution, start GLVis with `glvis` on the same host, then add
+ * To display the evolving solutions, start GLVis with `glvis` on the same host, then add
  * `--visualize` to the example command:
  *     make example_advection && ./example_advection_cpu.out --theta 0.7853981633974483 --visualize
  * To check convergence at T=0.1, run
@@ -55,6 +55,7 @@
 #include "advection_input.hpp"
 #include "advection_operators.hpp"
 #include "advection_verification.hpp"
+#include "../../include/tensorfem/glvis_time_series.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -182,6 +183,44 @@ int main(int argc, char* argv[])
   Train implicit_solution({mode_size, mode_size});
   implicit_solution.fill_with_zeros();
 
+  // Each enabled scheme owns a GLVis window. Convert states only for frames
+  // selected by the requested cadence, since TT decompression is expensive.
+  tensor_fem::GLVisTimeSeries tt_visualizer(
+    mesh, "Advection explicit TT", input.visualize && input.explicit_tt,
+    input.visualize_every);
+  tensor_fem::GLVisTimeSeries full_visualizer(
+    mesh, "Advection explicit full", input.visualize && input.explicit_full,
+    input.visualize_every);
+  tensor_fem::GLVisTimeSeries implicit_visualizer(
+    mesh, "Advection implicit TT", input.visualize && input.implicit_tt,
+    input.visualize_every);
+  const auto show_tt = [&](const Train& state, double time,
+                           size_t step, bool final)
+  {
+    if (!tt_visualizer.wants_frame(step, final)) { return; }
+    auto values = boba::flatten(state.decompress());
+    auto gf = tensor_fem::make_gf_2d(mesh, fes, values, input.order);
+    tt_visualizer.show(gf, time, step, final);
+  };
+  const auto show_full = [&](const FullVector& state, double time,
+                             size_t step, bool final)
+  {
+    if (!full_visualizer.wants_frame(step, final)) { return; }
+    auto gf = tensor_fem::make_gf_2d(mesh, fes, state, input.order);
+    full_visualizer.show(gf, time, step, final);
+  };
+  const auto show_implicit = [&](const Train& state, double time,
+                                 size_t step, bool final)
+  {
+    if (!implicit_visualizer.wants_frame(step, final)) { return; }
+    auto values = boba::flatten(state.decompress());
+    auto gf = tensor_fem::make_gf_2d(mesh, fes, values, input.order);
+    implicit_visualizer.show(gf, time, step, final);
+  };
+  show_tt(solution, 0.0, 0, false);
+  show_full(full_solution, 0.0, 0, false);
+  show_implicit(implicit_solution, 0.0, 0, false);
+
   TrainMatrix identity({mode_size, mode_size}, {mode_size, mode_size});
   const tensor_fem::AMEnSolveOptions amen_options{
     .convergence_tolerance = input.amen_tolerance,
@@ -210,7 +249,13 @@ int main(int argc, char* argv[])
     spatial_operator, source, solution,
     full_operator, source_vector, full_solution,
     input.explicit_tt, input.explicit_full,
-    input.end_time, max_dt, pulse);
+    input.end_time, max_dt, pulse,
+    [&](double time, size_t step, const Train& tt, const FullVector& full)
+    {
+      const bool final = time >= input.end_time;
+      show_tt(tt, time, step, final);
+      show_full(full, time, step, final);
+    });
 
   // The implicit method has its own time grid. Stable implicit steps can be
   // larger than the explicit steps without changing either explicit scheme.
@@ -227,7 +272,11 @@ int main(int argc, char* argv[])
       tensor_fem::LinearImplicitMethod::backward_euler;
     implicit_run = advection_example::run_implicit_advection(
       spatial_operator, identity, source, implicit_solution,
-      amen_solver, method, input.end_time, implicit_max_dt, pulse);
+      amen_solver, method, input.end_time, implicit_max_dt, pulse,
+      [&](double time, size_t step, const Train& state)
+      {
+        show_implicit(state, time, step, time >= input.end_time);
+      });
   }
   const advection_example::VerificationInputs verification{
     .input = input,

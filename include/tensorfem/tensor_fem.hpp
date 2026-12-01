@@ -13,6 +13,7 @@
 
 #include "boba.hpp"
 #include "mfem.hpp"
+#include "tensor_fem_explicit.hpp"
 #include "tensor_fem_implicit.hpp"
 #include <algorithm>
 #include <cmath>

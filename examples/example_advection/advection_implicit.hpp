@@ -27,15 +27,17 @@ struct ImplicitRunStats
  *
  * The pulse supplies time-dependent inflow to each stage. max_dt bounds each
  * step and the last step is shortened to reach end_time. A step counts as
- * retried if any of its AMEn stage solves needed another attempt.
+ * retried if any of its AMEn stage solves needed another attempt. The
+ * observer receives the accepted state and time after each step.
  */
-template<class Operator, class Matrix, class Train, class Pulse>
+template<class Operator, class Matrix, class Train, class Pulse,
+         class Observer>
 ImplicitRunStats run_implicit_advection(
   const Operator& spatial_operator, const Matrix& identity,
   const Train& source, Train& state,
   tensor_fem::CheckedAMEnSolver& amen_solver,
   tensor_fem::LinearImplicitMethod method,
-  double end_time, double max_dt, Pulse&& pulse)
+  double end_time, double max_dt, Pulse&& pulse, Observer&& observe)
 {
   boba_always_assert(std::isfinite(max_dt) && max_dt > 0.0,
                      "The implicit time step must be finite and positive.");
@@ -74,6 +76,7 @@ ImplicitRunStats run_implicit_advection(
       std::chrono::steady_clock::now() - step_start).count();
     time = remaining <= max_dt ? end_time : time + dt;
     ++stats.steps;
+    observe(time, stats.steps, state);
   }
   return stats;
 }
