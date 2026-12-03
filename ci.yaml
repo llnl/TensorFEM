@@ -49,6 +49,10 @@
     default:
       inputs: " "
 
+  test_sparse_tt:
+    sparse_matrix_compression:
+      inputs: " "
+
   example_advection:
     # No scheme flags run and compare all three schemes.
     factorized_operator_n128:
@@ -106,12 +110,18 @@
       inputs: "--refinement 1 --max_l2_error 0.18 --max_implicit_difference 0.02"
     refined_twice:
       inputs: "--refinement 2 --max_l2_error 0.14 --max_implicit_difference 0.02"
+    refined_thrice:
+      inputs: "--refinement 3 --max_l2_error 0.08 --max_implicit_difference 0.02"
     refinement_four_order_zero:
       inputs: "--refinement 4 --order 0 --end_time 0.02 --explicit_tt --max_l2_error 0.0001"
+    refinement_four_order_one:
+      inputs: "--refinement 4 --end_time 0.1 --explicit_tt --explicit_full --max_l2_error 0.04"
     order_zero:
       inputs: "--order 0 --max_l2_error 0.24 --max_implicit_difference 0.02"
     order_two:
       inputs: "--order 2 --max_l2_error 0.18 --max_implicit_difference 0.03"
+    refined_order_four:
+      inputs: "--refinement 2 --order 4 --end_time 0.02 --explicit_tt --max_l2_error 0.00001"
     midpoint_refined:
       inputs: "--refinement 1 --implicit_method midpoint --implicit_cfl 1 --max_l2_error 0.18 --max_implicit_difference 0.03"
     backward_euler:

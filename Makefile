@@ -57,6 +57,7 @@ all: \
 	example_assembly \
 	example_advection \
 	example_advection_star \
+	test_sparse_tt \
 
 #
 # TensorFEM
@@ -133,6 +134,15 @@ tutorial_qpt_extraction: tutorial_qpt_extraction${NAME_FLAG}.out
 tutorial_qpt_extraction${NAME_FLAG}.out: tutorial_qpt_extraction${NAME_FLAG}.o boba${NAME_FLAG}.o
 	${LINK} -o $@ $^ ${LIBS}
 tutorial_qpt_extraction${NAME_FLAG}.o: ${EXAMPLES_DIR}/tutorial_qpt_extraction/tutorial_qpt_extraction.cpp tensor_fem${NAME_FLAG}.o boba${NAME_FLAG}.o
+	${COMPILE} ${OPTS} ${DEPFLAGS} -c $< -o $@
+
+## Sparse two-mode TT compression checks
+test_sparse_tt: test_sparse_tt${NAME_FLAG}.out
+
+test_sparse_tt${NAME_FLAG}.out: test_sparse_tt${NAME_FLAG}.o boba${NAME_FLAG}.o
+	${LINK} -o $@ $^ ${LIBS}
+
+test_sparse_tt${NAME_FLAG}.o: tests/test_sparse_tt.cpp boba${NAME_FLAG}.o
 	${COMPILE} ${OPTS} ${DEPFLAGS} -c $< -o $@
 
 ##

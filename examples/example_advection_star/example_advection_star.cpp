@@ -192,8 +192,6 @@ int main(int argc, char* argv[])
                                     mfem::BasisType::GaussLegendre);
   mfem::FiniteElementSpace fes(&mesh, &collection);
   const star_advection::PatchLayout layout(mesh, fes, input.order, patch_count);
-  boba_always_assert(layout.patch_dofs <= 1600,
-                     "Dense patch compression supports at most 1600 DG DOFs per patch.");
   const star_advection::BoundarySegments boundary(mesh);
 
   mfem::VectorFunctionCoefficient velocity(2,
@@ -216,12 +214,10 @@ int main(int argc, char* argv[])
   star_advection::Vector source_full =
     tensor_fem::vector_to_boba_vector(source_mfem);
 
-  const auto setup_start = std::chrono::steady_clock::now();
-  auto dense_blocks = star_advection::assemble_patch_matrices(
-    fes, mass, advection, layout);
-  auto block_operator = star_advection::compress_operator(dense_blocks, layout);
-  const double setup_seconds = std::chrono::duration<double>(
-    std::chrono::steady_clock::now() - setup_start).count();
+  star_advection::OperatorSetupStats setup;
+  auto block_operator = star_advection::assemble_patch_operator(
+    fes, mass, advection, layout, setup);
+  const double setup_seconds = setup.assembly_seconds + setup.compression_seconds;
   boba_always_assert(block_operator.nonzero_blocks > layout.patches,
                      "The star operator must couple neighboring patches.");
   const star_advection::FullOperator full_operator{fes, mass, advection};
@@ -458,6 +454,13 @@ int main(int argc, char* argv[])
             << " implicit_l2_error=" << implicit_l2_error
             << " l2_error=" << l2_error
             << " setup_seconds=" << setup_seconds
+            << " block_assembly_seconds=" << setup.assembly_seconds
+            << " tt_compression_seconds=" << setup.compression_seconds
+            << " operator_entries=" << setup.sparse_entries
+            << " reduced_unfolding_entries=" << setup.reduced_unfolding_entries
+            << " max_active_rows=" << setup.max_active_rows
+            << " max_active_cols=" << setup.max_active_cols
+            << " max_operator_rank=" << setup.max_rank
             << " tt_seconds=" << tt_seconds
             << " full_seconds=" << full_seconds
             << " implicit_method=" << input.implicit_method
