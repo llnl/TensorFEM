@@ -8,7 +8,7 @@
 #include <cmath>
 #include <vector>
 
-namespace star_advection
+namespace patch_advection
 {
 using Vector = boba::Vector<boba::host_space, double>;
 using Matrix = boba::Matrix<boba::host_space, double>;
@@ -41,28 +41,41 @@ struct PatchLayout
       patch_of_dof(static_cast<size_t>(fes.GetVSize()), patches),
       local_of_dof(static_cast<size_t>(fes.GetVSize()), patch_dofs)
   {
-    boba_always_assert(patches > 0, "The star mesh has no NURBS patches.");
+    boba_always_assert(patches > 0, "The mesh has no NURBS patches.");
     boba_always_assert_equal(elements_per_patch * patches,
                              static_cast<size_t>(mesh.GetNE()),
                              "Each patch must have the same square element grid.");
     boba_always_assert_equal(patch_dofs * patches,
                              static_cast<size_t>(fes.GetVSize()),
                              "The DG space must have disjoint patch degrees of freedom.");
-    // MFEM stores elements patch-major and element DOFs with the first basis
-    // coordinate fastest. Patch tensor modes pair each basis coordinate with
-    // its element coordinate.
+    boba_always_assert(mesh.NURBSext != nullptr,
+                       "Build the patch layout before converting NURBS geometry.");
+    // Rebuild membership from the current elements. MFEM's cached patch lists
+    // can retain entries from earlier refinement levels.
+    std::vector<std::vector<int>> elements_by_patch(patches);
+    for (int element = 0; element < mesh.GetNE(); ++element)
+    {
+      const int patch = mesh.NURBSext->GetElementPatch(element);
+      boba_always_assert(patch >= 0 && static_cast<size_t>(patch) < patches,
+                         "An element has invalid NURBS patch membership.");
+      elements_by_patch[static_cast<size_t>(patch)].push_back(element);
+    }
+    // MFEM lists each patch's elements with the first coordinate fastest.
+    // Pair each basis coordinate with its element coordinate in a tensor mode.
     const boba::Multiindexer<2> patch_elements({side, side});
-    const boba::Multiindexer<2> mesh_elements({elements_per_patch, patches});
     const boba::Multiindexer<2> element_dofs({basis, basis});
     const boba::Multiindexer<4> tensor_dofs({basis, side, basis, side});
     for (size_t patch = 0; patch < patches; ++patch)
     {
+      const auto& elements = elements_by_patch[patch];
+      boba_always_assert_equal(elements.size(),
+                               elements_per_patch,
+                               "Each patch must have the same element count.");
       for (size_t local_element = 0; local_element < elements_per_patch;
            ++local_element)
       {
         const auto [ei, ej] = patch_elements.multiindex(local_element);
-        const int element = static_cast<int>(
-          mesh_elements.index({local_element, patch}));
+        const int element = elements[local_element];
         mfem::Array<int> dofs;
         fes.GetElementDofs(element, dofs);
         boba_always_assert_equal(dofs.Size(), static_cast<int>(basis * basis),
@@ -153,4 +166,4 @@ inline BlockTrain compress_blocks(const boba::BlockVector<Vector>& input,
   return result;
 }
 
-} // namespace star_advection
+} // namespace patch_advection

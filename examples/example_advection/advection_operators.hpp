@@ -14,8 +14,8 @@ namespace advection_example
  * @brief Compare both separable updates with the mass-inverted MFEM assembly.
  *
  * A fixed probe is converted between TensorFEM and MFEM ordering. The full
- * and tensor-train operators, including the inflow source, must agree with
- * the assembled reference. Returns the TT infinity-norm difference.
+ * and tensor-train operators, including the boundary-function contribution,
+ * must agree with the assembled reference. Returns the TT infinity-norm difference.
  */
 inline double verify_factorized_operators(
   const mfem::FiniteElementSpace& fes,
@@ -25,7 +25,7 @@ inline double verify_factorized_operators(
   const TrainMatrix& spatial_operator,
   const Train& source,
   const FullVector& source_vector,
-  size_t elements, size_t order, double pulse_duration)
+  size_t elements, size_t order, double function_duration)
 {
   const size_t total_dofs = static_cast<size_t>(fes.GetVSize());
   const size_t mode_size = elements * (order + 1);
@@ -60,12 +60,12 @@ inline double verify_factorized_operators(
   auto probe_train = boba::compress_to_TensorTrain<2>(
     boba::reshape<2>(probe, {mode_size, mode_size}),
     relative_tolerance, absolute_tolerance);
-  auto pulse = [pulse_duration](double time)
+  auto time_function = [function_duration](double time)
   {
-    return time_pulse(time, pulse_duration);
+    return boundary_time_function(time, function_duration);
   };
   auto compressed_update = right_hand_side(
-    spatial_operator, source, probe_train, 0.5 * pulse_duration, pulse);
+    spatial_operator, source, probe_train, 0.5 * function_duration, time_function);
   const double operator_error = boba::norm_difference_inf(
     reference_update, boba::flatten(compressed_update.decompress()));
   boba_always_assert(operator_error < 1.0e-8,

@@ -1,14 +1,20 @@
 # Star mesh advection with a block operator
 
-This example solves constant-velocity advection on the five-patch star in
+This example solves constant-coefficient advection on the five-patch star in
 `examples/meshes/star_nurbs.mesh`:
 
 \[
 u_t + (\cos\theta,\sin\theta)\cdot\nabla u = 0, \qquad u(x,y,0)=0.
 \]
 
-Every wall has the same prescribed time-modulated pulse, with no spatial
-variation along the boundary. For duration $D$ (default 0.25), the pulse is
+The initial condition is zero. By default, `--bc_type bump` prescribes the
+Cartesian advection example's smooth bump at the center of each selected
+straight exterior side, multiplied by a time function. Each whole side is
+parameterized by $s\in[0,1]$, with the bump centered at $s=0.5$ and support
+radius 0.3. Adjacent collinear boundary pieces form one side, so refinement
+does not change its center or width. `--bc_type wall_source` instead prescribes
+a spatial factor of one along each selected side, using the same time function.
+For duration $D$ (default 0.25), the time function is
 
 \[
 p(t)=\begin{cases}
@@ -17,15 +23,15 @@ p(t)=\begin{cases}
 \end{cases}
 \]
 
-The pulse peaks at one at $t=D/2$. MFEM's upwind DG boundary integrator
-applies it where the velocity $(\cos\theta,\sin\theta)$ points **into**
-the star. Outflow faces use the interior solution.
+The time function equals one at $t=D/2$. MFEM's DG boundary integrator
+uses the prescribed values where $(\cos\theta,\sin\theta)\cdot n<0$, with $n$
+the outward normal. The remaining boundary faces use the computed solution.
 
 The mesh has five NURBS macro-patches, initially with a 2 × 2 element grid in
 each patch. The example converts its geometry to a nodal space before DG face
 assembly. Each patch becomes one row and column of a `boba::BlockOperator`.
-Diagonal blocks transport within a patch; off-diagonal blocks carry DG flux
-across patch interfaces. The example applies each element's mass inverse to
+Diagonal blocks represent advection within a patch; off-diagonal blocks
+couple patch interfaces. The example applies each element's mass inverse to
 only the sparse columns coupled to that element, then compresses nonzero
 blocks to two-mode tensor-train matrices. No dense patch matrix is constructed.
 A full MFEM sparse update supplies an independent check of the block assembly.
@@ -33,10 +39,11 @@ A full MFEM sparse update supplies an independent check of the block assembly.
 By default, explicit SSP RK3 runs with both a full vector and a block tensor
 train, and implicit SDIRK2 runs with block AMEn. The two explicit states are
 checked after every step; enabled schemes are compared at the final time.
-The exact solution is evaluated by tracing backward to the first intersection
-with the star boundary: it is the pulse at the entry time, or zero if the
-characteristic has not reached the boundary since $t=0$.
-Both advection examples use the SSP RK3 stepper in
+The exact solution follows the line in direction $(-\cos\theta,-\sin\theta)$
+to its first boundary intersection. It evaluates the prescribed values at the
+corresponding earlier time, or the zero initial condition if the intersection
+requires a time before $t=0$.
+The advection examples use the SSP RK3 stepper in
 `include/tensorfem/tensor_fem_explicit.hpp`.
 
 Build and run from the repository root:
@@ -45,6 +52,7 @@ Build and run from the repository root:
 make example_advection_star
 ./example_advection_star_cpu.out
 ./example_advection_star_cpu.out --refinement 1 --theta 2.356194490192345
+./example_advection_star_cpu.out --bc_type wall_source --theta 0
 ```
 
 `--refinement` uniformly refines each patch; `--order` selects the DG order.
@@ -52,8 +60,9 @@ At refinement level $r$ and order $p$, each patch has
 $[2^{r+1}(p+1)]^2$ degrees of freedom. Sparse assembly and compression remove
 the former 1600-DOF patch limit; memory and solver cost determine the practical
 resolution. Refinement 4 at order 1 (4096 DOFs per patch) is covered in CI.
-`--theta` controls the transport direction. `--cfl` and `--implicit_cfl`
-control separate time grids. Scheme flags `--explicit_tt`, `--explicit_full`,
+`--theta` controls the advection direction. `--cfl` and `--implicit_cfl`
+control separate time grids. `--function_duration` sets the prescribed time
+function's duration. Scheme flags `--explicit_tt`, `--explicit_full`,
 and `--implicit_tt` select a subset; with no scheme flags all three run.
 `--implicit_method` accepts `sdirk2`, `midpoint`, or `backward_euler`.
 Backward Euler may need a smaller `--implicit_cfl` because of its first-order
@@ -83,7 +92,7 @@ cases can run concurrently.
 To watch time stepping, start `glvis` on the same host and add `--visualize`
 to the example command. Each enabled scheme gets its own window, updated
 after every step. `--visualize_every N` reduces updates to every Nth step;
-the initial and final states are always shown. The explicit and implicit
+the final state is always shown and the initial state is skipped. The explicit and implicit
 windows advance on their own time grids, with the current time in each title.
 Visualization is disabled in CI builds, and an unavailable GLVis server does
 not stop the solve.
@@ -91,10 +100,13 @@ not stop the solve.
 The `ci.yaml` cases cover all eight cardinal and diagonal directions, an
 equivalent negative angle and a full turn, orders 0–2, order 4 at refinement 2,
 and refinement 4 at orders 0 and 1. They also exercise each scheme on its own,
-midpoint and backward Euler, a shorter pulse, and a run after the inflow pulse ends. Every case has
+midpoint and backward Euler, a shorter function duration, and a run after the
+prescribed time function becomes zero. Both `bump` and `wall_source` are covered. Every case has
 an L2 error limit; enabled scheme pairs are checked against one another.
 The separate `test_sparse_tt` executable checks rectangular matrices, scattered
 support, duplicate and cancelling entries, and both SVD truncation tolerances.
+`test_advection_boundary` checks side centers and support, refinement independence,
+time modulation, angular exact solutions, and the first intersection on a nonconvex boundary.
 
 The sparse compressor in `include/tensorfem/sparse_tt.hpp` groups matrix
 coordinates into the TT unfolding $(\mathrm{row}_0,\mathrm{col}_0)$ versus
@@ -106,9 +118,16 @@ or randomized approximation. For example, at refinement 3/order 1, a full
 1024 × 1024 unfolding reduces to 124 × 124 for diagonal blocks and 64 × 64
 for interface blocks. A second TT rounding pass is unnecessary.
 
-Patch indexing and vector conversion live in `star_advection_layout.hpp`;
-sparse assembly and block operators live in `star_advection_operators.hpp`.
-The main `star_advection.hpp` retains the pulse model and implicit time loop.
+The star, [circle box](../example_advection_circle_box/README.md), and
+[empty box](../example_advection_empty_box/README.md) examples
+share their implementation in `examples/advection_common/`. Patch indexing
+and vector conversion live in `patch_advection_layout.hpp`; sparse assembly
+and block operators live in `patch_advection_operators.hpp`.
+`patch_advection.hpp` supplies boundary evaluation and the implicit loop;
+`patch_advection_driver.hpp` supplies options, assembly, stepping, verification,
+and visualization. The Cartesian example also shares `boundary_functions.hpp`.
+The CFL scale includes the smallest sampled Jacobian singular value, accounting
+for skewed and curved elements in addition to their straight edge lengths.
 
 CPU release measurements below are medians of two sequential runs per case,
 using the same compiler, mesh, operator, and compression tolerance. Setup here

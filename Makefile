@@ -57,7 +57,10 @@ all: \
 	example_assembly \
 	example_advection \
 	example_advection_star \
+	example_advection_circle_box \
+	example_advection_empty_box \
 	test_sparse_tt \
+	test_advection_boundary \
 
 #
 # TensorFEM
@@ -127,6 +130,32 @@ example_advection_star${NAME_FLAG}.out: example_advection_star${NAME_FLAG}.o bob
 example_advection_star${NAME_FLAG}.o: ${EXAMPLES_DIR}/example_advection_star/example_advection_star.cpp tensor_fem${NAME_FLAG}.o boba${NAME_FLAG}.o
 	${COMPILE} ${OPTS} ${DEPFLAGS} -c $< -o $@
 
+##
+## example_advection_circle_box
+##
+
+example_advection_circle_box: example_advection_circle_box${NAME_FLAG}.out
+	echo "Done making $@${NAME_FLAG}.out"
+
+example_advection_circle_box${NAME_FLAG}.out: example_advection_circle_box${NAME_FLAG}.o boba${NAME_FLAG}.o
+	${LINK} -o $@ $^ ${LIBS}
+
+example_advection_circle_box${NAME_FLAG}.o: ${EXAMPLES_DIR}/example_advection_circle_box/example_advection_circle_box.cpp tensor_fem${NAME_FLAG}.o boba${NAME_FLAG}.o
+	${COMPILE} ${OPTS} ${DEPFLAGS} -c $< -o $@
+
+##
+## example_advection_empty_box
+##
+
+example_advection_empty_box: example_advection_empty_box${NAME_FLAG}.out
+	echo "Done making $@${NAME_FLAG}.out"
+
+example_advection_empty_box${NAME_FLAG}.out: example_advection_empty_box${NAME_FLAG}.o boba${NAME_FLAG}.o
+	${LINK} -o $@ $^ ${LIBS}
+
+example_advection_empty_box${NAME_FLAG}.o: ${EXAMPLES_DIR}/example_advection_empty_box/example_advection_empty_box.cpp tensor_fem${NAME_FLAG}.o boba${NAME_FLAG}.o
+	${COMPILE} ${OPTS} ${DEPFLAGS} -c $< -o $@
+
 ## tutorial_qpt_extraction
 ##
 tutorial_qpt_extraction: tutorial_qpt_extraction${NAME_FLAG}.out
@@ -143,6 +172,15 @@ test_sparse_tt${NAME_FLAG}.out: test_sparse_tt${NAME_FLAG}.o boba${NAME_FLAG}.o
 	${LINK} -o $@ $^ ${LIBS}
 
 test_sparse_tt${NAME_FLAG}.o: tests/test_sparse_tt.cpp boba${NAME_FLAG}.o
+	${COMPILE} ${OPTS} ${DEPFLAGS} -c $< -o $@
+
+## Boundary condition geometry and exact-solution checks
+test_advection_boundary: test_advection_boundary${NAME_FLAG}.out
+
+test_advection_boundary${NAME_FLAG}.out: test_advection_boundary${NAME_FLAG}.o boba${NAME_FLAG}.o
+	${LINK} -o $@ $^ ${LIBS}
+
+test_advection_boundary${NAME_FLAG}.o: ${TENSORFEM_TOP_DIR}/tests/test_advection_boundary.cpp boba${NAME_FLAG}.o
 	${COMPILE} ${OPTS} ${DEPFLAGS} -c $< -o $@
 
 ##

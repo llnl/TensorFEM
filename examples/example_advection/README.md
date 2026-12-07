@@ -1,4 +1,4 @@
-# Prescribed inflow advection
+# Advection with prescribed values
 
 This example solves linear advection on the unit square:
 
@@ -6,15 +6,17 @@ $$
 u_t + \cos(\theta)u_x + \sin(\theta)u_y = 0, \qquad u(x,y,0)=0.
 $$
 
-Each side has the same smooth spatial bump centered at 0.5, multiplied by a
-time pulse that starts and ends at zero. The default pulse lasts 0.25 time
-units. The upwind DG flux uses this boundary value only on inflow faces;
-outflow is determined by the interior solution. Backward characteristics
-provide the exact solution used for the reported L2 errors: trace each point
-back to its first inflow face, evaluate the bump at that entry point and the
-pulse at the entry time, or return zero if no face has been reached.
+The initial condition is zero. Each boundary side has the same smooth
+coordinate function centered at 0.5, multiplied by a time function that is
+zero outside its default duration of 0.25. The DG boundary matrix uses
+the prescribed values where `(cos(theta), sin(theta))` has a negative dot
+product with the outward normal. Other boundary faces use the computed
+solution. The exact solution follows the line in direction
+`(-cos(theta), -sin(theta))` to its first boundary intersection, evaluates
+the prescribed values at the corresponding earlier time, or returns the zero
+initial condition if that time precedes zero.
 
-For $r=0.3$ and pulse duration $D=0.25$ by default, the boundary value is
+For $r=0.3$ and function duration $D=0.25$ by default, the boundary value is
 $[g(x)+g(y)]P(t)$, with
 
 $$
@@ -32,6 +34,8 @@ P(t)=
 0, & \text{otherwise}
 \end{cases}
 $$
+
+`--function_duration` sets $D$, the duration of the prescribed time function.
 
 ## Build and run
 
@@ -57,8 +61,8 @@ flags to select a subset:
 | `--explicit_full` | SSP RK3 with a full vector and 1D operator factors |
 | `--implicit_tt` | L-stable SDIRK2 with tensor train AMEn solves by default; midpoint and backward Euler are selectable |
 
-The DG spatial operator and inflow vector are mass inverted during setup, so
-the semidiscrete equation is $\dot u=Au+qP(t)$. For constant velocity on this
+The DG operator and boundary-condition vector are mass inverted during setup, so
+the semidiscrete equation is $\dot u=Au+qP(t)$. For constant coefficients on this
 Cartesian mesh, $A=A_x\otimes I+I\otimes A_y$. The example assembles the
 two 1D factors and applies them directly to a full vector or as a rank-two
 tensor train operator. A sparse 2D MFEM assembly checks the factorization.
@@ -75,8 +79,9 @@ Y_2=u^n+(1-\gamma)\Delta t F(t_n+\gamma\Delta t,Y_1)
 $$
 
 Both stages use the same left-hand operator $I-\gamma\Delta t A$, and
-each needs an AMEn solve. SDIRK2 damps strongly decaying modes as the step
-grows. Use `--implicit_method midpoint` to select the one-stage,
+each needs an AMEn solve. SDIRK2 has a stability function that approaches
+zero as its argument tends to negative infinity. Use `--implicit_method midpoint`
+to select the one-stage,
 second-order implicit midpoint method:
 
 $$
@@ -84,13 +89,13 @@ $$
 =(I+\tfrac12\Delta t A)u^n+\Delta t\,q\,P(t_n+\tfrac12\Delta t).
 $$
 
-Midpoint does not damp the stiffest modes as the step grows. Use
+Midpoint's stability function approaches minus one for the same limit. Use
 `--implicit_method backward_euler` to select the original first-order step,
 $(I-\Delta t A)u^{n+1}=u^n+\Delta t\,q\,P(t_{n+1})$. The
 `--implicit_substeps` option (default 1) divides the implicit CFL time step
 without changing the explicit schemes.
 
-All schemes use the same spatial discretization. The explicit time step obeys
+All schemes use the same mesh discretization. The explicit time step obeys
 $\Delta t_{\rm exp}\leq \mathrm{CFL}\,h/((2p+1)(|\cos\theta|+|\sin\theta|))$,
 where $p$ is the DG order and `--cfl` defaults to 0.5. The implicit method
 has its own grid:
@@ -100,14 +105,15 @@ $\Delta t_{\rm imp}\leq \mathrm{implicit\_CFL}\,h/
 one third as many steps. The explicit pair should agree to tensor compression
 accuracy. Backward Euler has first-order time error, so its result can differ
 from SSP RK3 at a finite time step. SDIRK2 and midpoint have second-order
-time error, which better matches the spatial accuracy at these resolutions.
+time error, which better matches the mesh discretization error at these
+resolutions.
 The reusable linear tensor train step and checked AMEn solve live in
 `include/tensorfem/tensor_fem_implicit.hpp`, included by `tensor_fem.hpp`.
 The SSP RK3 step lives in `include/tensorfem/tensor_fem_explicit.hpp`.
-Advection assembly, inflow vectors, and separable operator constructors live in
+Advection assembly, boundary-condition vectors, and separable operator constructors live in
 `include/tensorfem/advection.hpp`. Its `L_matrix_*`
 constructors retain their transpose and DGTrace formulation. The example uses
-the separate nonconservative DG assembly for its spatial update and operator
+the separate nonconservative DG assembly for its discrete update and operator
 check. General mesh and mass matrix constructors and element-block mass
 inversion remain in `tensor_fem.hpp`.
 The example keeps its model in `advection_problem.hpp`, options in
@@ -157,11 +163,11 @@ glvis -m example_advection.mesh -g example_advection.gf
 ```
 
 To watch the solution evolve, start `glvis` on the same host and run the
-example with `--visualize`. Each enabled scheme gets its own window, starting
-from the zero initial state and updating after every time step. The explicit
+example with `--visualize`. Each enabled scheme gets its own window, updating
+after time steps and skipping the initial state. The explicit
 and implicit schemes use their respective time grids; each window title shows
-the current simulation time. `--visualize_every N`
-shows every Nth step, while still showing the initial and final states.
+the current time. `--visualize_every N`
+shows every Nth step, while always showing the final state.
 Visualization is disabled in CI builds. If GLVis is unavailable, the solve
 continues and the final files are still saved.
 
@@ -221,7 +227,7 @@ rates for all three schemes are within 0.2 of second order and that the
 selected second-order implicit method's L2 errors are at most 10% above
 explicit full. With backward Euler selected, it instead checks that the
 implicit error decreases, since its first-order time error can dominate
-the spatial error.
+the mesh discretization error.
 
 On one CPU run at $N=192$, DG order 1, $T=0.1$, and $\theta=\pi/4$,
 SDIRK2 at implicit CFL 1.5 had final L2 error $1.5101\times10^{-4}$

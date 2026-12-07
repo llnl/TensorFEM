@@ -3,6 +3,7 @@
 #pragma once
 
 #include "../common.hpp"
+#include "../advection_common/boundary_functions.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -12,7 +13,7 @@ namespace advection_example
 {
 
 inline constexpr boba::execution_space space = boba::default_execution_space;
-inline constexpr double radius = 0.3;
+inline constexpr double radius = advection_common::bump_radius;
 inline constexpr double relative_tolerance = 1.0e-12;
 inline constexpr double absolute_tolerance = 1.0e-14;
 
@@ -24,36 +25,20 @@ using FullMatrix = boba::Matrix<space, double>;
 /** @brief Smooth compact bump centered at 0.5, with support radius 0.3. */
 inline double bump(double s)
 {
-  const double distance = s - 0.5;
-  constexpr double radius_squared = radius * radius;
-  if (std::abs(distance) >= radius)
-  {
-    return 0.0;
-  }
-  return std::exp(1.0 / radius_squared -
-                  1.0 / (radius_squared - distance * distance));
+  return advection_common::boundary_bump(s);
 }
 
-/** @brief Smooth inflow pulse that vanishes outside (0, duration). */
-inline double time_pulse(double time, double duration)
-{
-  if (time <= 0.0 || time >= duration)
-  {
-    return 0.0;
-  }
-  const double phase = time / duration;
-  return std::exp(4.0 - 1.0 / (phase * (1.0 - phase)));
-}
+using advection_common::boundary_time_function;
 
 /**
- * @brief Trace backward to the first inflow boundary and evaluate its data.
+ * @brief Follow a line to the first selected boundary and evaluate its boundary function.
  *
- * If the characteristic has not reached a boundary by time, the initial
- * value is zero. Otherwise the bump is evaluated at the boundary arrival
- * point and the pulse at the corresponding entry time.
+ * If the boundary intersection requires a time before zero, use the zero
+ * initial condition. Otherwise evaluate the coordinate function at that
+ * intersection and the time function at the corresponding earlier time.
  */
 inline double exact_solution(double x, double y, double time, double a, double b,
-                             double pulse_duration)
+                             double function_duration)
 {
   const double infinity = std::numeric_limits<double>::infinity();
   const double time_to_x_boundary = a > 0.0 ? x / a :
@@ -65,8 +50,8 @@ inline double exact_solution(double x, double y, double time, double a, double b
   {
     return 0.0;
   }
-  const double amplitude = time_pulse(time - boundary_time, pulse_duration);
-  return amplitude * (time_to_x_boundary <= time_to_y_boundary ?
+  const double function_value = boundary_time_function(time - boundary_time, function_duration);
+  return function_value * (time_to_x_boundary <= time_to_y_boundary ?
                       bump(y - b * boundary_time) :
                       bump(x - a * boundary_time));
 }

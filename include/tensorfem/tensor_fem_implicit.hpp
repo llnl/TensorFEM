@@ -214,19 +214,19 @@ enum class LinearImplicitMethod { backward_euler, midpoint, sdirk2 };
  * @brief Advance a linear tensor-train system by one implicit time step.
  *
  * Advances u' = A u + f(t) using backward Euler, midpoint, or SDIRK2.
- * forcing_at(t) returns f(t) as a tensor train. solve_stage(lhs, rhs, guess)
+ * function_at(t) returns f(t) as a tensor train. solve_stage(lhs, rhs, guess)
  * solves one stage and may collect solver diagnostics; guess may be null.
  * The same left-hand operator is used for both SDIRK2 stages. Its diagonal
  * coefficient is gamma = 1 - 1/sqrt(2), making this second-order method
  * L-stable. The returned state is at time + dt.
  */
-template<class Matrix, class Train, class ForcingAt, class SolveStage>
+template<class Matrix, class Train, class FunctionAt, class SolveStage>
 Train step_linear_implicit(const Matrix& spatial_operator,
                            const Matrix& identity,
                            const Train& old_state,
                            double time, double dt,
                            LinearImplicitMethod method,
-                           ForcingAt&& forcing_at,
+                           FunctionAt&& function_at,
                            SolveStage&& solve_stage,
                            const Train* first_guess = nullptr)
 {
@@ -247,35 +247,35 @@ Train step_linear_implicit(const Matrix& spatial_operator,
    {
       const double first_time = time + gamma * dt;
       auto rhs_one = old_state;
-      auto forcing_one = forcing_at(first_time);
-      auto scaled_forcing_one = forcing_one;
-      scaled_forcing_one *= gamma * dt;
-      rhs_one += scaled_forcing_one;
+      auto function_one = function_at(first_time);
+      auto scaled_function_one = function_one;
+      scaled_function_one *= gamma * dt;
+      rhs_one += scaled_function_one;
       auto stage_one = solve_stage(lhs, std::move(rhs_one), first_guess);
 
       auto stage_update = spatial_operator * stage_one;
-      stage_update += forcing_one;
+      stage_update += function_one;
       stage_update.round();
       stage_update *= (1.0 - gamma) * dt;
       auto rhs_two = old_state + stage_update;
-      auto forcing_two = forcing_at(time + dt);
-      forcing_two *= gamma * dt;
-      rhs_two += forcing_two;
+      auto function_two = function_at(time + dt);
+      function_two *= gamma * dt;
+      rhs_two += function_two;
       return solve_stage(lhs, std::move(rhs_two), &stage_one);
    }
 
    auto rhs = old_state;
    if (method == LinearImplicitMethod::midpoint)
    {
-      auto transport = spatial_operator * old_state;
-      transport *= operator_dt;
-      rhs += transport;
+      auto advection_update = spatial_operator * old_state;
+      advection_update *= operator_dt;
+      rhs += advection_update;
    }
-   const double forcing_time = time +
+   const double function_time = time +
       (method == LinearImplicitMethod::midpoint ? 0.5 : 1.0) * dt;
-   auto forcing = forcing_at(forcing_time);
-   forcing *= dt;
-   rhs += forcing;
+   auto function_value = function_at(function_time);
+   function_value *= dt;
+   rhs += function_value;
    return solve_stage(lhs, std::move(rhs), first_guess);
 }
 

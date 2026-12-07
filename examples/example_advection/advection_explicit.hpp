@@ -35,12 +35,12 @@ struct ExplicitRunStats
  * observer receives both states and the new time after each completed step.
  */
 template<class TTOperator, class Train, class FullOperator, class FullVector,
-         class Pulse, class Observer>
+         class TimeFunction, class Observer>
 ExplicitRunStats run_explicit_advection(
   const TTOperator& tt_operator, const Train& tt_source, Train& tt_state,
   const FullOperator& full_operator, const FullVector& full_source,
   FullVector& full_state, bool run_tt, bool run_full,
-  double end_time, double max_dt, Pulse&& pulse, Observer&& observe)
+  double end_time, double max_dt, TimeFunction&& time_function, Observer&& observe)
 {
   boba_always_assert(std::isfinite(max_dt) && max_dt > 0.0,
                      "The explicit time step must be finite and positive.");
@@ -52,7 +52,7 @@ ExplicitRunStats run_explicit_advection(
     if (run_tt)
     {
       const auto step_start = std::chrono::steady_clock::now();
-      step_ssp_rk3(tt_operator, tt_source, stats.final_time, dt, pulse, tt_state);
+      step_ssp_rk3(tt_operator, tt_source, stats.final_time, dt, time_function, tt_state);
       stats.tt_runtime_seconds += std::chrono::duration<double>(
         std::chrono::steady_clock::now() - step_start).count();
     }
@@ -60,7 +60,7 @@ ExplicitRunStats run_explicit_advection(
     {
       const auto step_start = std::chrono::steady_clock::now();
       step_ssp_rk3(full_operator, full_source, stats.final_time, dt,
-                   pulse, full_state);
+                   time_function, full_state);
       stats.full_runtime_seconds += std::chrono::duration<double>(
         std::chrono::steady_clock::now() - step_start).count();
     }

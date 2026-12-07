@@ -15,7 +15,7 @@ namespace tensor_fem
  * @brief Keep one GLVis window open while a time-dependent solution advances.
  *
  * Call wants_frame before constructing a potentially expensive grid function.
- * Step zero and the final step are always shown; other steps follow cadence.
+ * Skip step zero. The final step is always shown; other steps follow cadence.
  * Connection failures disable this window without interrupting the solve.
  */
 class GLVisTimeSeries
@@ -44,7 +44,7 @@ public:
   /** Return whether this step needs a grid function and a GLVis update. */
   bool wants_frame(size_t step, bool final = false) const
   {
-    return connected_ && (step == 0 || final || step % cadence_ == 0);
+    return connected_ && step > 0 && (final || step % cadence_ == 0);
   }
 
   /** Send the current solution and time through the persistent socket. */

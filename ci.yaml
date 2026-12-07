@@ -53,13 +53,17 @@
     sparse_matrix_compression:
       inputs: " "
 
+  test_advection_boundary:
+    centered_sides_and_exact_solution:
+      inputs: " "
+
   example_advection:
     # No scheme flags run and compare all three schemes.
     factorized_operator_n128:
       inputs: "--resolution 128 --end_time 0.1 --amen_max_direct_solve_size 1800 --max_l2_error 0.0005 --max_implicit_difference 0.01"
     implicit_only_cardinal:
       inputs: "--resolution 8 --end_time 0.1 --theta 0 --implicit_tt --implicit_method backward_euler --implicit_substeps 2 --max_l2_error 0.025"
-    implicit_post_pulse:
+    implicit_after_function_interval:
       inputs: "--resolution 8 --end_time 0.5 --theta 0.7853981633974483 --explicit_full --implicit_tt --max_l2_error 0.085 --max_implicit_difference 0.09"
     theta_0:
       inputs: "--resolution 8 --end_time 0.1 --theta 0 --max_l2_error 0.04"
@@ -85,48 +89,122 @@
       inputs: "--resolution 8 --end_time 0.1 --gauss_lobatto --max_l2_error 0.04 --max_implicit_difference 0.07"
 
   example_advection_star:
-    # Uniform wall pulse; no scheme flags run all three schemes.
+    # Centered bump boundary condition; no scheme flags run all three schemes.
+    wall_source_diagonal:
+      inputs: "--bc_type wall_source --max_l2_error 0.21 --max_implicit_difference 0.02"
+    wall_source_cardinal:
+      inputs: "--bc_type wall_source --theta 0 --explicit_tt --explicit_full --max_l2_error 0.21"
     diagonal_all_schemes:
-      inputs: "--max_l2_error 0.21 --max_implicit_difference 0.02"
+      inputs: "--max_l2_error 0.08 --max_implicit_difference 0.02"
     theta_0:
-      inputs: "--theta 0 --max_l2_error 0.21 --max_implicit_difference 0.02"
+      inputs: "--theta 0 --max_l2_error 0.08 --max_implicit_difference 0.02"
     theta_pi_over_2:
-      inputs: "--theta 1.5707963267948966 --max_l2_error 0.21 --max_implicit_difference 0.02"
+      inputs: "--theta 1.5707963267948966 --max_l2_error 0.08 --max_implicit_difference 0.02"
     theta_3pi_over_4:
-      inputs: "--theta 2.356194490192345 --max_l2_error 0.21 --max_implicit_difference 0.02"
+      inputs: "--theta 2.356194490192345 --max_l2_error 0.08 --max_implicit_difference 0.02"
     theta_pi_explicit_tt:
-      inputs: "--theta 3.141592653589793 --explicit_tt --max_l2_error 0.21"
+      inputs: "--theta 3.141592653589793 --explicit_tt --max_l2_error 0.08"
     theta_5pi_over_4:
-      inputs: "--theta 3.9269908169872414 --max_l2_error 0.21 --max_implicit_difference 0.02"
+      inputs: "--theta 3.9269908169872414 --max_l2_error 0.08 --max_implicit_difference 0.02"
     theta_3pi_over_2_explicit_full:
-      inputs: "--theta 4.71238898038469 --explicit_full --max_l2_error 0.21"
+      inputs: "--theta 4.71238898038469 --explicit_full --max_l2_error 0.08"
     theta_7pi_over_4:
-      inputs: "--theta 5.497787143782138 --max_l2_error 0.21 --max_implicit_difference 0.02"
+      inputs: "--theta 5.497787143782138 --max_l2_error 0.08 --max_implicit_difference 0.02"
     theta_2pi:
-      inputs: "--theta 6.283185307179586 --max_l2_error 0.21 --max_implicit_difference 0.02"
+      inputs: "--theta 6.283185307179586 --max_l2_error 0.08 --max_implicit_difference 0.02"
     theta_minus_3pi_over_2:
-      inputs: "--theta -4.71238898038 --max_l2_error 0.21 --max_implicit_difference 0.02"
+      inputs: "--theta -4.71238898038 --max_l2_error 0.08 --max_implicit_difference 0.02"
     refined_blocks:
-      inputs: "--refinement 1 --max_l2_error 0.18 --max_implicit_difference 0.02"
+      inputs: "--refinement 1 --max_l2_error 0.065 --max_implicit_difference 0.02"
     refined_twice:
-      inputs: "--refinement 2 --max_l2_error 0.14 --max_implicit_difference 0.02"
+      inputs: "--refinement 2 --max_l2_error 0.05 --max_implicit_difference 0.02"
     refined_thrice:
-      inputs: "--refinement 3 --max_l2_error 0.08 --max_implicit_difference 0.02"
+      inputs: "--refinement 3 --max_l2_error 0.028 --max_implicit_difference 0.02"
     refinement_four_order_zero:
-      inputs: "--refinement 4 --order 0 --end_time 0.02 --explicit_tt --max_l2_error 0.0001"
+      inputs: "--refinement 4 --order 0 --end_time 0.02 --explicit_tt --max_l2_error 2e-06"
     refinement_four_order_one:
-      inputs: "--refinement 4 --end_time 0.1 --explicit_tt --explicit_full --max_l2_error 0.04"
+      inputs: "--refinement 4 --end_time 0.1 --explicit_tt --explicit_full --max_l2_error 0.015"
     order_zero:
-      inputs: "--order 0 --max_l2_error 0.24 --max_implicit_difference 0.02"
+      inputs: "--order 0 --max_l2_error 0.09 --max_implicit_difference 0.02"
     order_two:
-      inputs: "--order 2 --max_l2_error 0.18 --max_implicit_difference 0.03"
+      inputs: "--order 2 --max_l2_error 0.065 --max_implicit_difference 0.03"
     refined_order_four:
-      inputs: "--refinement 2 --order 4 --end_time 0.02 --explicit_tt --max_l2_error 0.00001"
+      inputs: "--refinement 2 --order 4 --end_time 0.02 --explicit_tt --max_l2_error 1.1e-06"
     midpoint_refined:
-      inputs: "--refinement 1 --implicit_method midpoint --implicit_cfl 1 --max_l2_error 0.18 --max_implicit_difference 0.03"
+      inputs: "--refinement 1 --implicit_method midpoint --implicit_cfl 1 --max_l2_error 0.065 --max_implicit_difference 0.03"
     backward_euler:
-      inputs: "--implicit_tt --implicit_method backward_euler --implicit_cfl 0.5 --max_l2_error 0.23"
-    post_pulse:
-      inputs: "--refinement 1 --end_time 0.5 --explicit_full --implicit_tt --implicit_cfl 1 --max_l2_error 0.42 --max_implicit_difference 0.02"
-    short_pulse:
-      inputs: "--pulse_duration 0.15 --implicit_cfl 0.5 --max_l2_error 0.34 --max_implicit_difference 0.03"
+      inputs: "--implicit_tt --implicit_method backward_euler --implicit_cfl 0.5 --max_l2_error 0.085"
+    after_function_interval:
+      inputs: "--refinement 1 --end_time 0.5 --explicit_full --implicit_tt --implicit_cfl 1 --max_l2_error 0.17 --max_implicit_difference 0.02"
+    short_function_interval:
+      inputs: "--function_duration 0.15 --implicit_cfl 0.5 --max_l2_error 0.13 --max_implicit_difference 0.03"
+
+  example_advection_circle_box:
+    # Advection with prescribed values across the curved patch interfaces.
+    wall_source_diagonal:
+      inputs: "--bc_type wall_source --max_l2_error 2.6 --max_implicit_difference 0.01"
+    wall_source_cardinal:
+      inputs: "--bc_type wall_source --theta 0 --explicit_tt --explicit_full --max_l2_error 2.3"
+    diagonal_all_schemes:
+      inputs: "--max_l2_error 1.4 --max_implicit_difference 0.01"
+    theta_0:
+      inputs: "--theta 0 --explicit_tt --explicit_full --max_l2_error 0.7"
+    theta_pi_over_2:
+      inputs: "--theta 1.5707963267948966 --explicit_tt --explicit_full --max_l2_error 0.7"
+    theta_3pi_over_4:
+      inputs: "--theta 2.356194490192345 --explicit_tt --explicit_full --max_l2_error 1.4"
+    theta_pi:
+      inputs: "--theta 3.141592653589793 --explicit_tt --explicit_full --max_l2_error 0.7"
+    theta_5pi_over_4:
+      inputs: "--theta 3.9269908169872414 --explicit_tt --explicit_full --max_l2_error 1.4"
+    theta_3pi_over_2:
+      inputs: "--theta 4.71238898038469 --explicit_tt --explicit_full --max_l2_error 0.7"
+    theta_7pi_over_4:
+      inputs: "--theta 5.497787143782138 --explicit_tt --explicit_full --max_l2_error 1.4"
+    negative_angle:
+      inputs: "--theta -4.71238898038469 --explicit_tt --max_l2_error 0.7"
+    refined_blocks:
+      inputs: "--refinement 2 --explicit_tt --explicit_full --max_l2_error 0.85"
+    order_two:
+      inputs: "--order 2 --explicit_tt --explicit_full --max_l2_error 0.85"
+    coarse_order_zero:
+      inputs: "--refinement 0 --order 0 --explicit_full --max_l2_error 2"
+    backward_euler:
+      inputs: "--theta 3.141592653589793 --implicit_tt --implicit_method backward_euler --max_l2_error 1"
+    midpoint_after_function_interval:
+      inputs: "--end_time 12 --implicit_method midpoint --implicit_cfl 0.5 --amen_tolerance 0.001 --max_implicit_residual 0.001 --max_l2_error 1.6 --max_implicit_difference 0.01"
+
+  example_advection_empty_box:
+    # Same box and prescribed values as circle_box, with straight patch interfaces.
+    wall_source_diagonal:
+      inputs: "--bc_type wall_source --max_l2_error 3.4 --max_implicit_difference 0.01"
+    wall_source_cardinal:
+      inputs: "--bc_type wall_source --theta 0 --explicit_tt --explicit_full --max_l2_error 2.9"
+    diagonal_all_schemes:
+      inputs: "--max_l2_error 1.65 --max_implicit_difference 0.01"
+    theta_0:
+      inputs: "--theta 0 --explicit_tt --explicit_full --max_l2_error 1.1"
+    theta_pi_over_2:
+      inputs: "--theta 1.5707963267948966 --explicit_tt --explicit_full --max_l2_error 1.1"
+    theta_3pi_over_4:
+      inputs: "--theta 2.356194490192345 --explicit_tt --explicit_full --max_l2_error 1.65"
+    theta_pi:
+      inputs: "--theta 3.141592653589793 --explicit_tt --explicit_full --max_l2_error 1.1"
+    theta_5pi_over_4:
+      inputs: "--theta 3.9269908169872414 --explicit_tt --explicit_full --max_l2_error 1.65"
+    theta_3pi_over_2:
+      inputs: "--theta 4.71238898038469 --explicit_tt --explicit_full --max_l2_error 1.1"
+    theta_7pi_over_4:
+      inputs: "--theta 5.497787143782138 --explicit_tt --explicit_full --max_l2_error 1.65"
+    negative_angle:
+      inputs: "--theta -4.71238898038469 --explicit_tt --max_l2_error 1.1"
+    refined_blocks:
+      inputs: "--refinement 2 --explicit_tt --explicit_full --max_l2_error 1.25"
+    order_two:
+      inputs: "--order 2 --explicit_tt --explicit_full --max_l2_error 1.35"
+    coarse_order_zero:
+      inputs: "--refinement 0 --order 0 --explicit_full --max_l2_error 2"
+    backward_euler:
+      inputs: "--theta 3.141592653589793 --implicit_tt --implicit_method backward_euler --max_l2_error 1.3"
+    midpoint_after_function_interval:
+      inputs: "--end_time 12 --implicit_method midpoint --implicit_cfl 0.5 --max_l2_error 1.65 --max_implicit_difference 0.01"

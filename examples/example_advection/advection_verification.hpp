@@ -83,7 +83,7 @@ inline void verify_and_report(const VerificationInputs& run)
   mfem::FunctionCoefficient exact_coefficient([=](const mfem::Vector& point)
   {
     return exact_solution(point(0), point(1), time, a, b,
-                          input.pulse_duration);
+                          input.function_duration);
   });
   const mfem::IntegrationRule* integration_rules[mfem::Geometry::NumGeom] = {};
   integration_rules[mfem::Geometry::SQUARE] =
@@ -167,7 +167,7 @@ inline void verify_and_report(const VerificationInputs& run)
 
   const double final_norm = boba::norm_frobenius(final_vector);
   boba_always_assert(std::isfinite(final_norm),
-                     "Expected a finite solution driven by inflow.");
+                     "Expected a finite solution with prescribed boundary conditions.");
   const size_t reported_steps =
     (input.explicit_tt || input.explicit_full) ? steps : implicit_steps;
   std::cout << std::setprecision(12)
@@ -176,7 +176,7 @@ inline void verify_and_report(const VerificationInputs& run)
             << " implicit_tt=" << input.implicit_tt
             << " theta=" << input.theta << " a=" << a << " b=" << b
             << " steps=" << reported_steps << " time=" << time
-            << " pulse_duration=" << input.pulse_duration;
+            << " function_duration=" << input.function_duration;
   if (input.explicit_tt || input.implicit_tt)
   {
     std::cout << " operator_error=" << operator_error;

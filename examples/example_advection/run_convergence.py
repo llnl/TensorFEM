@@ -14,13 +14,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 BINARY = ROOT / "example_advection_cpu.out"
 OUTPUT_DIR = Path(__file__).resolve().parent
-# Resolve the narrow inflow layer at T=0.1 before assessing the final rates.
+# Resolve the boundary values at T=0.1 before assessing the final rates.
 RESOLUTIONS = (24, 32, 48, 64, 80, 96, 128, 160, 192)
 RATE_TOLERANCE = 0.2
 IMPLICIT_ERROR_RATIO_LIMIT = 1.1
 THETA = math.pi / 4.0
 END_TIME = 0.1
-PULSE_DURATION = 0.25
+FUNCTION_DURATION = 0.25
 EXPLICIT_CFL = 0.5
 
 
@@ -150,7 +150,7 @@ def main():
                 [str(BINARY), "--resolution", str(n),
                  "--order", "1", "--theta", str(THETA),
                  "--end_time", str(END_TIME),
-                 "--pulse_duration", str(PULSE_DURATION),
+                 "--function_duration", str(FUNCTION_DURATION),
                  "--cfl", str(EXPLICIT_CFL),
                  "--max_implicit_residual", str(args.max_implicit_residual),
                  "--implicit_method", args.implicit_method,
@@ -172,10 +172,10 @@ def main():
                     f"Advection failed at n={n} with {status}:\n"
                     f"{run.stdout}\n{run.stderr}"
                 )
-            for data in results.values():
-                prefix = data["prefix"]
-                data["error"].append(metric(run.stdout, f"{prefix}_l2_error", n))
-                data["runtime"].append(metric(run.stdout, f"{prefix}_runtime_seconds", n))
+            for series in results.values():
+                prefix = series["prefix"]
+                series["error"].append(metric(run.stdout, f"{prefix}_l2_error", n))
+                series["runtime"].append(metric(run.stdout, f"{prefix}_runtime_seconds", n))
             implicit_steps.append(int(metric(run.stdout, "implicit_steps", n)))
             amen_calls.append(int(metric(run.stdout, "amen_solve_attempts", n)))
             direct_solve_sizes.append(direct_solve_size)
@@ -193,8 +193,8 @@ def main():
             )
 
     print("Refinement       TT rate    Full rate    Implicit rate")
-    for data in results.values():
-        data["rates"] = refinement_rates(resolutions, data["error"])
+    for series in results.values():
+        series["rates"] = refinement_rates(resolutions, series["error"])
     for i, (coarse, fine) in enumerate(zip(resolutions, resolutions[1:])):
         print(f"{coarse:>4} -> {fine:<4}     {results['TT']['rates'][i]:>7.3f}"
               f"      {results['Full']['rates'][i]:>7.3f}"
@@ -202,12 +202,12 @@ def main():
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13, 5.2), sharex=True)
     for method in ("Full", "TT", "Implicit"):
-        data = results[method]
-        rate = data["rates"][-1]
+        series = results[method]
+        rate = series["rates"][-1]
         ax1.loglog(
-            resolutions, data["error"], color=data["color"],
-            marker=data["marker"], linestyle=data["linestyle"],
-            label=f"{data['label']} (finest rate {rate:.2f})",
+            resolutions, series["error"], color=series["color"],
+            marker=series["marker"], linestyle=series["linestyle"],
+            label=f"{series['label']} (finest rate {rate:.2f})",
         )
     reference = [
         results["Full"]["error"][-1] * (resolutions[-1] / n) ** 2
@@ -228,11 +228,11 @@ def main():
     ax1.grid(True, which="both", alpha=0.25)
     ax1.legend()
     for method in ("Full", "TT", "Implicit"):
-        data = results[method]
+        series = results[method]
         ax2.loglog(
-            resolutions, data["runtime"], color=data["color"],
-            marker=data["marker"], linestyle=data["linestyle"],
-            label=data["label"],
+            resolutions, series["runtime"], color=series["color"],
+            marker=series["marker"], linestyle=series["linestyle"],
+            label=series["label"],
         )
     ax2.set(title="Time stepping runtime", xlabel="Elements per direction",
             ylabel="Time stepping (seconds)")

@@ -34,7 +34,7 @@ namespace tensor_fem
  * @tparam inflow_coeff_t MFEM-compatible scalar coefficient type.
  * @param fes Finite element space for the linear form.
  * @param vfc Velocity or direction coefficient.
- * @param inflow_coeff Prescribed inflow boundary data.
+ * @param inflow_coeff Prescribed boundary condition.
  * @return Assembled MFEM right-hand-side vector.
  */
 template<typename velocity_coeff_t, typename inflow_coeff_t>

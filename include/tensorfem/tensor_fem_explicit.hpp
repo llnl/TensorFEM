@@ -12,20 +12,20 @@ namespace tensor_fem
 /**
  * @brief Evaluate A u + p(t) f for either a full vector or a tensor train.
  *
- * The source stores the spatial inflow contribution. Tensor-train results are
- * rounded after the operator and forcing terms are combined.
+ * The source stores the boundary-function contribution. Tensor-train results are
+ * rounded after the operator and function terms are combined.
  */
-template<class Operator, class State, class Pulse>
+template<class Operator, class State, class TimeFunction>
 State right_hand_side(const Operator& spatial_operator,
                       const State& source,
                       const State& state,
                       double time,
-                      Pulse&& pulse)
+                      TimeFunction&& time_function)
 {
   auto result = spatial_operator * state;
-  auto inflow = source;
-  inflow *= pulse(time);
-  result += inflow;
+  auto boundary_values = source;
+  boundary_values *= time_function(time);
+  result += boundary_values;
   if constexpr (requires { result.round(); })
   {
     result.round();
@@ -36,18 +36,18 @@ State right_hand_side(const Operator& spatial_operator,
 /**
  * @brief Advance the state in place by one third-order SSP Runge-Kutta step.
  *
- * Each stage evaluates the time-dependent inflow at its own stage time and
+ * Each stage evaluates the prescribed values at its own stage time and
  * rounds tensor-train states to control intermediate ranks.
  */
-template<class Operator, class State, class Pulse>
+template<class Operator, class State, class TimeFunction>
 void step_ssp_rk3(const Operator& spatial_operator,
                   const State& source,
                   double time,
                   double dt,
-                  Pulse&& pulse,
+                  TimeFunction&& time_function,
                   State& state)
 {
-  auto update = right_hand_side(spatial_operator, source, state, time, pulse);
+  auto update = right_hand_side(spatial_operator, source, state, time, time_function);
   update *= dt;
   auto stage_one = state + update;
   if constexpr (requires { stage_one.round(); })
@@ -56,7 +56,7 @@ void step_ssp_rk3(const Operator& spatial_operator,
   }
 
   update = right_hand_side(spatial_operator, source, stage_one,
-                           time + dt, pulse);
+                           time + dt, time_function);
   update *= dt;
   auto stage_two = stage_one + update;
   stage_two *= 0.25;
@@ -69,7 +69,7 @@ void step_ssp_rk3(const Operator& spatial_operator,
   }
 
   update = right_hand_side(spatial_operator, source, stage_two,
-                           time + 0.5 * dt, pulse);
+                           time + 0.5 * dt, time_function);
   update *= dt;
   auto next_state = stage_two + update;
   next_state *= 2.0 / 3.0;

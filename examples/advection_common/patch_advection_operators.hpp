@@ -2,14 +2,14 @@
 
 #pragma once
 
-#include "star_advection_layout.hpp"
+#include "patch_advection_layout.hpp"
 #include "../../include/tensorfem/sparse_tt.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <vector>
 
-namespace star_advection
+namespace patch_advection
 {
 
 /** Store only coupled patch blocks as tensor-train matrices. */
@@ -213,4 +213,4 @@ struct FullOperator
   }
 };
 
-} // namespace star_advection
+} // namespace patch_advection

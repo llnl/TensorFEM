@@ -25,29 +25,29 @@ struct ImplicitRunStats
 /**
  * @brief Run implicit tensor-train advection to end_time on its own time grid.
  *
- * The pulse supplies time-dependent inflow to each stage. max_dt bounds each
+ * The time function supplies prescribed values to each stage. max_dt bounds each
  * step and the last step is shortened to reach end_time. A step counts as
  * retried if any of its AMEn stage solves needed another attempt. The
  * observer receives the accepted state and time after each step.
  */
-template<class Operator, class Matrix, class Train, class Pulse,
+template<class Operator, class Matrix, class Train, class TimeFunction,
          class Observer>
 ImplicitRunStats run_implicit_advection(
   const Operator& spatial_operator, const Matrix& identity,
   const Train& source, Train& state,
   tensor_fem::CheckedAMEnSolver& amen_solver,
   tensor_fem::LinearImplicitMethod method,
-  double end_time, double max_dt, Pulse&& pulse, Observer&& observe)
+  double end_time, double max_dt, TimeFunction&& time_function, Observer&& observe)
 {
   boba_always_assert(std::isfinite(max_dt) && max_dt > 0.0,
                      "The implicit time step must be finite and positive.");
   ImplicitRunStats stats;
   double time = 0.0;
-  auto forcing_at = [&](double source_time)
+  auto function_at = [&](double source_time)
   {
-    auto inflow = source;
-    inflow *= pulse(source_time);
-    return inflow;
+    auto boundary_values = source;
+    boundary_values *= time_function(source_time);
+    return boundary_values;
   };
   while (time < end_time)
   {
@@ -70,7 +70,7 @@ ImplicitRunStats run_implicit_advection(
     const Train* first_guess = stats.steps == 0 ? nullptr : &state;
     state = tensor_fem::step_linear_implicit(
       spatial_operator, identity, state, time, dt,
-      method, forcing_at, solve_stage, first_guess);
+      method, function_at, solve_stage, first_guess);
     if (step_retried) { ++stats.amen_retried_steps; }
     stats.runtime_seconds += std::chrono::duration<double>(
       std::chrono::steady_clock::now() - step_start).count();

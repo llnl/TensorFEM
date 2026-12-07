@@ -17,7 +17,7 @@ struct Parameters
   size_t order = 1;
   double theta = std::acos(-1.0) / 4.0;
   double end_time = 0.5;
-  double pulse_duration = 0.25;
+  double function_duration = 0.25;
   double cfl = 0.5;
   double implicit_cfl = 1.5;
   double max_l2_error = 0.0;
@@ -52,8 +52,8 @@ inline Parameters parse_parameters(int argc, char* argv[])
   args.add_optional_argument(input.order, "-p", "--order", "DG polynomial order.");
   args.add_optional_argument(input.theta, "-t", "--theta", "Advection angle in radians.");
   args.add_optional_argument(input.end_time, "-T", "--end_time", "Final time.");
-  args.add_optional_argument(input.pulse_duration, "-D", "--pulse_duration",
-                             "Duration of the smooth inflow pulse.");
+  args.add_optional_argument(input.function_duration, "-D", "--function_duration",
+                             "Duration of the prescribed time function.");
   args.add_optional_argument(input.cfl, "-C", "--cfl", "CFL scaling in (0, 1].");
   args.add_optional_argument(input.implicit_cfl, "-IC", "--implicit_cfl",
                              "Implicit CFL scaling (positive; default 1.5).");
@@ -106,8 +106,8 @@ inline Parameters parse_parameters(int argc, char* argv[])
   boba_always_assert(std::isfinite(input.theta), "Theta must be finite.");
   boba_always_assert(std::isfinite(input.end_time) && input.end_time > 0.0,
                      "End time must be finite and positive.");
-  boba_always_assert(std::isfinite(input.pulse_duration) && input.pulse_duration > 0.0,
-                     "Pulse duration must be finite and positive.");
+  boba_always_assert(std::isfinite(input.function_duration) && input.function_duration > 0.0,
+                     "Function duration must be finite and positive.");
   boba_always_assert(std::isfinite(input.cfl) && input.cfl > 0.0 && input.cfl <= 1.0,
                      "CFL must lie in (0, 1].");
   boba_always_assert(std::isfinite(input.implicit_cfl) && input.implicit_cfl > 0.0,

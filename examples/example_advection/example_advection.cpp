@@ -2,40 +2,38 @@
 
 /**
  * @file example_advection.cpp
- * @brief Explicit and implicit tensor train advection with prescribed inflow.
+ * @brief Explicit and implicit tensor train advection with prescribed values.
  *
  * On Omega = (0,1)^2, solve
  *
  *   u_t + a u_x + b u_y = 0,  a = cos(theta),  b = sin(theta),
  *   u(x,y,0) = 0.
  *
- * Each side of the square is assigned the same bump in its transverse
- * coordinate, multiplied by a time pulse: u(x,0,t) = u(x,1,t) = g(x) p(t)
+ * The initial condition is zero. Each side of the square uses the same
+ * coordinate function, multiplied by a time function: u(x,0,t) = u(x,1,t) = g(x) p(t)
  * and u(0,y,t) = u(1,y,t) = g(y) p(t), where r = 0.3 and
  *
  *   g(s) = exp(1/r^2 - 1/(r^2 - (s - 0.5)^2))  if |s - 0.5| < r,
  *          0                                  otherwise.
  *
- * For pulse duration D (default 0.25), the smooth time envelope is
+ * For function duration D (default 0.25), the prescribed time function is
  *
  *   p(t) = exp(4 - 1/((t/D)(1-t/D)))  if 0 < t < D,
  *          0                         otherwise.
  *
- * Thus the initially zero boundary rises to one at t=D/2, falls, and
- * returns to zero at t=D. Only the inflow portions of the boundary enter
- * the numerical solution.
+ * The time function equals one at t=D/2 and is zero outside (0,D).
  *
- * The upwind DG flux uses prescribed data only where (a,b) dot n < 0;
- * outflow is determined by the interior solution. MFEM assembles the DG
+ * The DG boundary matrix uses prescribed values where (a,b) dot n < 0;
+ * other boundary faces use the computed solution. MFEM assembles the DG
  * advection, mass, and boundary operators. On this Cartesian mesh the
  * mass-inverted operator is assembled from two 1D factors, avoiding a dense
  * 2D matrix. BoBa carries out SSP RK3 steps with either a full vector or a
  * tensor train. The implicit tensor train solve uses AMEn with L-stable
  * SDIRK2 time stepping by default; midpoint and backward Euler remain
  * selectable. Enabled schemes are compared at the end.
- * Backward characteristics give an exact solution: the value is zero until a
- * characteristic reaches an inflow side, then equals the spatial bump
- * times the pulse at the time that characteristic entered the domain.
+ * The exact solution follows the line in direction (-a,-b) to its first
+ * boundary intersection and evaluates the prescribed values at the corresponding
+ * earlier time, or uses the zero initial condition if that time precedes zero.
  * The default Gauss-Legendre basis may be changed to Gauss-Lobatto to
  * exercise the general element-block mass inverse.
  *
@@ -68,7 +66,7 @@ using advection_example::FullMatrix;
 using SeparableFullOperator =
   tensor_fem::SeparableAdvectionOperator2D<advection_example::space>;
 using advection_example::bump;
-using advection_example::time_pulse;
+using advection_example::boundary_time_function;
 using advection_example::relative_tolerance;
 using advection_example::absolute_tolerance;
 using tensor_fem::apply_inverse_dg_mass_to_vector;
@@ -97,12 +95,12 @@ int main(int argc, char* argv[])
   mfem::FiniteElementSpace fes(&mesh, &fec);
 
   // On a horizontal side g(y)=0; on a vertical side g(x)=0.
-  auto boundary_data = [](double x, double y) { return bump(x) + bump(y); };
+  auto boundary_function = [](double x, double y) { return bump(x) + bump(y); };
 
   //
   // Construct operators
   //
-  mfem::VectorFunctionCoefficient velocity(2,
+  mfem::VectorFunctionCoefficient advection_coefficients(2,
     [a, b](const mfem::Vector&, mfem::Vector& value)
     {
       value(0) = a;
@@ -110,19 +108,19 @@ int main(int argc, char* argv[])
     });
   // Match MFEM's advection example: M du/dt = K u + boundary_rhs.
   auto advection_matrix =
-    tensor_fem::assemble_nonconservative_dg_advection_matrix(fes, velocity);
+    tensor_fem::assemble_nonconservative_dg_advection_matrix(fes, advection_coefficients);
   auto mass_matrix = tensor_fem::Mass_matrix_2d_mfem_sparse(
     fes, [](double, double) { return 1.0; });
 
   //
   // Generate source
   //
-  mfem::FunctionCoefficient inflow_data([&boundary_data](const mfem::Vector& point)
+  mfem::FunctionCoefficient boundary_coefficient([&boundary_function](const mfem::Vector& point)
   {
-    return boundary_data(point(0), point(1));
+    return boundary_function(point(0), point(1));
   });
-  auto source_mfem = tensor_fem::inflow_boundary_vector_core(fes, velocity,
-                                                              inflow_data);
+  auto source_mfem = tensor_fem::inflow_boundary_vector_core(fes, advection_coefficients,
+                                                              boundary_coefficient);
 
   // DG mass matrices have independent element blocks. Invert the mass for the
   // source without forming a dense 2D advection matrix.
@@ -132,8 +130,8 @@ int main(int argc, char* argv[])
   auto source_vector = tensor_fem::mfem_ordering_to_tensorfem_ordering(
     source_mfem_boba, n, input.order + 1, n);
 
-  // Constant velocity and a Cartesian product mesh make the mass-inverted
-  // spatial operator A_x ⊗ I + I ⊗ A_y. Assemble only its 1D factors.
+  // Constant coefficients and a Cartesian product mesh give the mass-inverted
+  // operator A_x ⊗ I + I ⊗ A_y. Assemble only its 1D factors.
   const auto basis = input.gauss_lobatto ? mfem::BasisType::GaussLobatto :
                                           mfem::BasisType::GaussLegendre;
   auto host_x = make_1d_dg_advection_operator(n, input.order, basis, a);
@@ -147,9 +145,9 @@ int main(int argc, char* argv[])
   Train source;
   double operator_error = 0.0;
   double tt_compression_seconds = 0.0;
-  auto pulse = [&](double source_time)
+  auto time_function = [&](double source_time)
   {
-    return time_pulse(source_time, input.pulse_duration);
+    return boundary_time_function(source_time, input.function_duration);
   };
   if (input.explicit_tt || input.implicit_tt)
   {
@@ -162,7 +160,7 @@ int main(int argc, char* argv[])
       relative_tolerance, absolute_tolerance);
     if (input.implicit_tt)
     {
-      // The first inflow pulse is tiny; an absolute cutoff can dominate its RHS.
+      // Initial boundary values are tiny; an absolute cutoff can dominate the RHS.
       spatial_operator.svd_tolerance_absolute = 0.0;
       source.svd_tolerance_absolute = 0.0;
     }
@@ -173,7 +171,7 @@ int main(int argc, char* argv[])
     operator_error = advection_example::verify_factorized_operators(
       fes, mass_matrix, advection_matrix, full_operator,
       spatial_operator, source, source_vector,
-      n, input.order, input.pulse_duration);
+      n, input.order, input.function_duration);
   }
 
   Train solution({mode_size, mode_size});
@@ -217,9 +215,6 @@ int main(int argc, char* argv[])
     auto gf = tensor_fem::make_gf_2d(mesh, fes, values, input.order);
     implicit_visualizer.show(gf, time, step, final);
   };
-  show_tt(solution, 0.0, 0, false);
-  show_full(full_solution, 0.0, 0, false);
-  show_implicit(implicit_solution, 0.0, 0, false);
 
   TrainMatrix identity({mode_size, mode_size}, {mode_size, mode_size});
   const tensor_fem::AMEnSolveOptions amen_options{
@@ -241,15 +236,15 @@ int main(int argc, char* argv[])
   //
   // Perform timestepping
   //
-  const double speed_sum = std::abs(a) + std::abs(b);
+  const double coefficient_sum = std::abs(a) + std::abs(b);
   const double h = 1.0 / static_cast<double>(n);
   const double max_dt = input.cfl * h /
-                        ((2.0 * static_cast<double>(input.order) + 1.0) * speed_sum);
+                        ((2.0 * static_cast<double>(input.order) + 1.0) * coefficient_sum);
   const auto explicit_run = advection_example::run_explicit_advection(
     spatial_operator, source, solution,
     full_operator, source_vector, full_solution,
     input.explicit_tt, input.explicit_full,
-    input.end_time, max_dt, pulse,
+    input.end_time, max_dt, time_function,
     [&](double time, size_t step, const Train& tt, const FullVector& full)
     {
       const bool final = time >= input.end_time;
@@ -263,7 +258,7 @@ int main(int argc, char* argv[])
   if (input.implicit_tt)
   {
     const double implicit_max_dt = input.implicit_cfl * h /
-      ((2.0 * static_cast<double>(input.order) + 1.0) * speed_sum *
+      ((2.0 * static_cast<double>(input.order) + 1.0) * coefficient_sum *
        static_cast<double>(input.implicit_substeps));
     const auto method = input.implicit_method == "sdirk2" ?
       tensor_fem::LinearImplicitMethod::sdirk2 :
@@ -272,7 +267,7 @@ int main(int argc, char* argv[])
       tensor_fem::LinearImplicitMethod::backward_euler;
     implicit_run = advection_example::run_implicit_advection(
       spatial_operator, identity, source, implicit_solution,
-      amen_solver, method, input.end_time, implicit_max_dt, pulse,
+      amen_solver, method, input.end_time, implicit_max_dt, time_function,
       [&](double time, size_t step, const Train& state)
       {
         show_implicit(state, time, step, time >= input.end_time);
