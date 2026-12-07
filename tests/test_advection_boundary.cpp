@@ -1,5 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+/**
+ * @file test_advection_boundary.cpp
+ * @brief Check spatial boundary conditions and exact advection solutions.
+ *
+ * Uses a unit square to check bump centers, support, time modulation, and
+ * exact solutions for several advection directions. Checks that refinement
+ * preserves the exterior sides and bump profiles of star_nurbs.mesh,
+ * circle_box.mesh, and empty_box.mesh. An L-shaped mesh checks that exact
+ * evaluation uses the first boundary intersection on a nonconvex domain.
+ * Both bump and wall_source boundary conditions are exercised.
+ */
+
 #include "../examples/advection_common/patch_advection.hpp"
 
 #include <cmath>

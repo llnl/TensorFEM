@@ -1,5 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+/**
+ * @file example_advection_empty_box.cpp
+ * @brief Advection on examples/meshes/empty_box.mesh.
+ *
+ * The mesh covers the square [-8, 8]^2 with 16 NURBS macro-patches and
+ * straight interfaces. It has the same four exterior sides as circle_box.mesh.
+ * The shared patch driver applies the chosen advection angle and
+ * time-modulated boundary condition on this mesh.
+ */
+
 #include "../advection_common/patch_advection_driver.hpp"
 
 int main(int argc, char* argv[])
