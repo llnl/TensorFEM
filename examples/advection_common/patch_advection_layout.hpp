@@ -12,8 +12,8 @@ namespace patch_advection
 {
 using Vector = boba::Vector<boba::host_space, double>;
 using Matrix = boba::Matrix<boba::host_space, double>;
-using Train = boba::TensorTrain<2, boba::host_space, double>;
-using TrainMatrix = boba::TensorTrainMatrix<2, boba::host_space, double>;
+using Train = boba::TensorTrain<2, boba::default_execution_space, double>;
+using TrainMatrix = boba::TensorTrainMatrix<2, boba::default_execution_space, double>;
 using BlockTrain = boba::BlockVector<Train>;
 using BlockTrainMatrix = boba::BlockOperator<TrainMatrix>;
 
@@ -159,8 +159,9 @@ inline BlockTrain compress_blocks(const boba::BlockVector<Vector>& input,
   BlockTrain result(layout.patches);
   for (size_t patch = 0; patch < layout.patches; ++patch)
   {
+    boba::Vector<boba::default_execution_space, double> values = input(patch);
     result(patch) = boba::compress_to_TensorTrain<2>(
-      boba::reshape<2>(input(patch), {layout.mode_size, layout.mode_size}),
+      boba::reshape<2>(values, {layout.mode_size, layout.mode_size}),
       1.0e-12, 0.0);
   }
   return result;

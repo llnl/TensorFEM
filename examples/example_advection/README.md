@@ -64,8 +64,13 @@ flags to select a subset:
 The DG operator and boundary-condition vector are mass inverted during setup, so
 the semidiscrete equation is $\dot u=Au+qP(t)$. For constant coefficients on this
 Cartesian mesh, $A=A_x\otimes I+I\otimes A_y$. The example assembles the
-two 1D factors and applies them directly to a full vector or as a rank-two
-tensor train operator. A sparse 2D MFEM assembly checks the factorization.
+two 1D factors and constructs their sum with BoBa's `make_ttm_kronecker_sum`.
+Full-vector device application uses BoBa's TTM sum factorization without host
+copies. Set `TTMVEC_METHOD=LOWMEM` to select low-memory device full-vector contractions.
+The full-vector adapter retains its `1e-14` entry cutoff and requests no SVD
+truncation; the TT constructor keeps all factor entries and retains its
+existing truncation defaults.
+A sparse 2D MFEM assembly checks the factorization.
 At $N=64$ and DG order 1, a dense 2D matrix alone would contain
 $16{,}384^2$ doubles (2 GiB), before any copies or TT compression.
 The default implicit step is the two-stage, second-order, L-stable singly

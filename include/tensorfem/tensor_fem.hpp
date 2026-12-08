@@ -1835,34 +1835,6 @@ struct AngularDiscretization
   }
 };
 
-/**
- * @brief Generate logarithmically spaced points, similar to MATLAB's `logspace`.
- *
- * This produces the same result as MATLAB's
- * `logspace(log10(start), log10(end), number_points)`.
- *
- * @param start First point in the sequence.
- * @param end Last point in the sequence.
- * @param number_points Number of points to generate.
- * @return Host-space BoBa vector containing logarithmically spaced points.
- */
-
-::boba::Vector<host_space, double> logspace(double start, double end, size_t number_points)
-{
-  ::boba::Vector<host_space, double> output({number_points});
-
-  auto output_view = output.view();
-  double log_start = boba::log10(start);
-  double log_end = boba::log10(end);
-  double step = (log_end - log_start) / static_cast<double>(number_points - 1);
-
-  for (size_t i = 0; i < number_points; ++i) {
-    output_view(i) = boba::pow(10.0, log_start + static_cast<double>(i) * step);
-  }
-
-  return output;
-}
-
 }
 
 // Preserve the original tensor_fem.hpp entry point for advection constructors.

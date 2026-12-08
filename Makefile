@@ -59,7 +59,7 @@ all: \
 	example_advection_star \
 	example_advection_circle_box \
 	example_advection_empty_box \
-	test_sparse_tt \
+	test_sparse_matrices \
 	test_advection_boundary \
 
 #
@@ -165,13 +165,13 @@ tutorial_qpt_extraction${NAME_FLAG}.out: tutorial_qpt_extraction${NAME_FLAG}.o b
 tutorial_qpt_extraction${NAME_FLAG}.o: ${EXAMPLES_DIR}/tutorial_qpt_extraction/tutorial_qpt_extraction.cpp tensor_fem${NAME_FLAG}.o boba${NAME_FLAG}.o
 	${COMPILE} ${OPTS} ${DEPFLAGS} -c $< -o $@
 
-## Sparse two-mode TT compression checks
-test_sparse_tt: test_sparse_tt${NAME_FLAG}.out
+## MFEM-to-CSR conversion checks
+test_sparse_matrices: test_sparse_matrices${NAME_FLAG}.out
 
-test_sparse_tt${NAME_FLAG}.out: test_sparse_tt${NAME_FLAG}.o boba${NAME_FLAG}.o
+test_sparse_matrices${NAME_FLAG}.out: test_sparse_matrices${NAME_FLAG}.o boba${NAME_FLAG}.o
 	${LINK} -o $@ $^ ${LIBS}
 
-test_sparse_tt${NAME_FLAG}.o: tests/test_sparse_tt.cpp boba${NAME_FLAG}.o
+test_sparse_matrices${NAME_FLAG}.o: tests/test_sparse_matrices.cpp boba${NAME_FLAG}.o
 	${COMPILE} ${OPTS} ${DEPFLAGS} -c $< -o $@
 
 ## Boundary condition geometry and exact-solution checks

@@ -103,20 +103,30 @@ and refinement 4 at orders 0 and 1. They also exercise each scheme on its own,
 midpoint and backward Euler, a shorter function duration, and a run after the
 prescribed time function becomes zero. Both `bump` and `wall_source` are covered. Every case has
 an L2 error limit; enabled scheme pairs are checked against one another.
-The separate `test_sparse_tt` executable checks rectangular matrices, scattered
-support, duplicate and cancelling entries, and both SVD truncation tolerances.
+The separate `test_sparse_matrices` executable checks MFEM-to-CSR conversion, sorted
+columns, and duplicate and cancelling entries. BoBa's tests cover sparse TT
+compression and truncation.
 `test_advection_boundary` checks side centers and support, refinement independence,
 time modulation, angular exact solutions, and the first intersection on a nonconvex boundary.
 
-The sparse compressor in `include/tensorfem/sparse_tt.hpp` groups matrix
+The adapter in `include/tensorfem/sparse_matrices.hpp` copies finalized MFEM sparse
+matrices to host CSR. Patch assembly calls BoBa's
+`compress_sparse_matrix_to_sparse_tt` directly. BoBa groups matrix
 coordinates into the TT unfolding $(\mathrm{row}_0,\mathrm{col}_0)$ versus
 $(\mathrm{row}_1,\mathrm{col}_1)$. It performs an SVD of only occupied rows and
-columns, then embeds the factors into full TT cores. Removing zero rows and
-columns preserves singular values. Compression still uses relative tolerance
+columns and returns sparse TT cores. Patch assembly uses `boba::to_dense` to
+convert those cores to the dense TT matrices stored by this example. Removing
+zero rows and columns preserves singular values. Compression still uses relative tolerance
 `1e-12` and absolute tolerance zero; there is no additional sparsity threshold
 or randomized approximation. For example, at refinement 3/order 1, a full
 1024 × 1024 unfolding reduces to 124 × 124 for diagonal blocks and 64 × 64
 for interface blocks. A second TT rounding pass is unnecessary.
+
+On CUDA/HIP builds, assembly and sparse compression stay on the host. Patch
+assembly copies the resulting dense TT cores to `boba::default_execution_space`,
+where block TT applications and time stepping run. MFEM reference calculations
+stay on the host. Compression uses `host_space` with the normal backend
+compiler; all three patch examples and `test_sparse_matrices` are enabled for CUDA/HIP.
 
 The star, [circle box](../example_advection_circle_box/README.md), and
 [empty box](../example_advection_empty_box/README.md) examples

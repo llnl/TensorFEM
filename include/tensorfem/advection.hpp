@@ -385,10 +385,45 @@ inline boba::Matrix<boba::host_space, double> make_1d_dg_advection_operator(
 }
 
 /**
- * @brief Apply A_x tensor I + I tensor A_y without a dense 2D matrix.
+ * @brief Build A_x tensor I + I tensor A_y through BoBa's Kronecker sum.
  *
- * The input and output are flattened with x as the fastest varying index.
- * Rows of each 1D factor are stored sparsely for repeated full-vector steps.
+ * The factors have the same square shape. Entry filtering is explicit and
+ * defaults to keeping all entries, preserving the existing TT constructor.
+ */
+template<boba::execution_space Space>
+boba::TensorTrainMatrix<2, Space, double> make_separable_advection_tt_operator(
+   const boba::Matrix<boba::host_space, double>& x,
+   const boba::Matrix<boba::host_space, double>& y,
+   double entry_tolerance = 0.0,
+   double relative_tolerance = 1.0e-12, double absolute_tolerance = 1.0e-12)
+{
+   boba_always_assert_equal(x.sizes(), y.sizes(), "1D operator sizes differ.");
+   boba_always_assert_equal(x.rows(), x.cols(), "1D operators must be square.");
+   boba_always_assert(std::isfinite(entry_tolerance) && entry_tolerance >= 0.0,
+                      "Entry filtering tolerance must be finite and nonnegative.");
+   boba::Array<boba::Matrix<Space, double>, 2> factors{x, y};
+   if (entry_tolerance > 0.0)
+   {
+      for (auto& factor : factors)
+      {
+         auto values = factor.view();
+         boba::loop<Space, 1>(factor.size(),
+            [=] __boba_host_device__(size_t i)
+            {
+               if (boba::abs(values(i)) <= entry_tolerance) { values(i) = 0.0; }
+            });
+      }
+   }
+   return boba::make_ttm_kronecker_sum(factors, relative_tolerance, absolute_tolerance);
+}
+
+/**
+ * @brief Apply separable advection without a dense 2D matrix.
+ *
+ * Mode zero is the fastest varying coordinate. The full-vector cutoff of
+ * 1e-14 is retained. CPU application keeps the sparse row loop; device spaces
+ * use BoBa's TTM application without host copies or SVD truncation.
+ * TTMVEC_METHOD selects standard or low-memory device sum factorization.
  */
 template<boba::execution_space Space>
 struct SeparableAdvectionOperator2D
@@ -397,86 +432,70 @@ struct SeparableAdvectionOperator2D
    using Vector = boba::Vector<Space, double>;
    size_t mode_size;
    std::vector<Row> x_rows, y_rows;
+   boba::TensorTrainMatrix<2, Space, double> matrix;
 
-   /** @brief Retain row entries above the 1e-14 cutoff from both 1D factors. */
    SeparableAdvectionOperator2D(
       const boba::Matrix<boba::host_space, double>& x,
       const boba::Matrix<boba::host_space, double>& y)
-      : mode_size(x.rows()), x_rows(mode_size), y_rows(mode_size)
+      : mode_size(x.rows())
    {
-      boba_always_assert_equal(x.sizes(), y.sizes(), "1D operator sizes differ.");
-      boba_always_assert_equal(x.rows(), x.cols(), "1D operators must be square.");
-      auto x_view = x.const_view();
-      auto y_view = y.const_view();
-      for (size_t row = 0; row < mode_size; ++row)
+      if constexpr (Space == boba::host_space)
       {
-         for (size_t col = 0; col < mode_size; ++col)
+         boba_always_assert_equal(x.sizes(), y.sizes(), "1D operator sizes differ.");
+         boba_always_assert_equal(x.rows(), x.cols(), "1D operators must be square.");
+         x_rows.resize(mode_size);
+         y_rows.resize(mode_size);
+         auto x_view = x.const_view();
+         auto y_view = y.const_view();
+         for (size_t row = 0; row < mode_size; ++row)
          {
-            const double x_value = x_view({row, col});
-            const double y_value = y_view({row, col});
-            if (std::abs(x_value) > 1.0e-14)
+            for (size_t col = 0; col < mode_size; ++col)
             {
-               x_rows[row].emplace_back(col, x_value);
-            }
-            if (std::abs(y_value) > 1.0e-14)
-            {
-               y_rows[row].emplace_back(col, y_value);
+               const double x_value = x_view({row, col});
+               const double y_value = y_view({row, col});
+               if (std::abs(x_value) > 1.0e-14) { x_rows[row].emplace_back(col, x_value); }
+               if (std::abs(y_value) > 1.0e-14) { y_rows[row].emplace_back(col, y_value); }
             }
          }
       }
+      else
+      {
+         matrix = make_separable_advection_tt_operator<Space>(x, y, 1.0e-14, 0.0, 0.0);
+      }
    }
 
-   /** @brief Apply both 1D factors in tensor-product ordering. */
    Vector operator*(const Vector& state) const
    {
-      boba::Vector<boba::host_space, double> host_state(state);
-      boba::Vector<boba::host_space, double> host_result({mode_size * mode_size});
-      auto input = host_state.const_view();
-      auto output = host_result.view();
-      for (size_t y = 0; y < mode_size; ++y)
+      if constexpr (Space == boba::host_space)
       {
-         for (size_t x = 0; x < mode_size; ++x)
+         boba_always_assert_equal(state.size(), mode_size * mode_size,
+                                  "Full state size differs from the operator.");
+         Vector result({mode_size * mode_size});
+         auto input = state.const_view();
+         auto output = result.view();
+         for (size_t y = 0; y < mode_size; ++y)
          {
-            double value = 0.0;
-            for (const auto& [col, coefficient] : x_rows[x])
+            for (size_t x = 0; x < mode_size; ++x)
             {
-               value += coefficient * input(col + mode_size * y);
+               double value = 0.0;
+               for (const auto& [col, coefficient] : x_rows[x])
+               {
+                  value += coefficient * input(col + mode_size * y);
+               }
+               for (const auto& [col, coefficient] : y_rows[y])
+               {
+                  value += coefficient * input(x + mode_size * col);
+               }
+               output(x + mode_size * y) = value;
             }
-            for (const auto& [col, coefficient] : y_rows[y])
-            {
-               value += coefficient * input(x + mode_size * col);
-            }
-            output(x + mode_size * y) = value;
          }
+         return result;
       }
-      return Vector(host_result);
+      else
+      {
+         return matrix * state;
+      }
    }
 };
-
-/**
- * @brief Build the tensor-train form of A_x tensor I + I tensor A_y.
- *
- * The two 1D factors have the same square shape. Their tensor-product sum is
- * rounded before return so callers can use it directly in TT time steps.
- */
-template<boba::execution_space Space>
-boba::TensorTrainMatrix<2, Space, double> make_separable_advection_tt_operator(
-   const boba::Matrix<boba::host_space, double>& x,
-   const boba::Matrix<boba::host_space, double>& y)
-{
-   boba_always_assert_equal(x.sizes(), y.sizes(), "1D operator sizes differ.");
-   boba_always_assert_equal(x.rows(), x.cols(), "1D operators must be square.");
-   const size_t mode_size = x.rows();
-   boba::Matrix<Space, double> one_d_x = x;
-   boba::Matrix<Space, double> one_d_y = y;
-   boba::Matrix<Space, double> one_d_identity({mode_size, mode_size});
-   one_d_identity.set_to_identity_matrix();
-   boba::Array<boba::Matrix<Space, double>, 2> x_factors{one_d_x, one_d_identity};
-   boba::Array<boba::Matrix<Space, double>, 2> y_factors{one_d_identity, one_d_y};
-   auto result = boba::make_ttm_from_matrices(x_factors) +
-                 boba::make_ttm_from_matrices(y_factors);
-   result.round();
-   return result;
-}
 
 } // namespace tensor_fem

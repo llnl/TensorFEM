@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <type_traits>
 #include <utility>
 
 namespace tensor_fem
@@ -162,7 +163,22 @@ public:
       {
          solver_.max_sweeps = trial_sweeps;
          auto trial_random = stage_random;
-         BlockTrain solution = solver_.solve(lhs, rhs, guess, trial_random);
+         auto host_solution = solver_.solve(lhs, rhs, guess, trial_random);
+         BlockTrain solution;
+         if constexpr (std::is_same_v<BlockTrain, decltype(host_solution)>)
+         {
+            solution = std::move(host_solution);
+         }
+         else
+         {
+            // BoBa returns host blocks; copy each TT to the caller's space.
+            solution = BlockTrain(host_solution.block_size);
+            solution.m_name = host_solution.m_name;
+            for (size_t block = 0; block < host_solution.block_size; ++block)
+            {
+               solution(block) = host_solution(block);
+            }
+         }
          ++diagnostics.attempts;
          for (size_t block = 0; block < solution.block_size; ++block)
          {

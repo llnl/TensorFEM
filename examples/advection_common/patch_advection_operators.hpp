@@ -3,10 +3,12 @@
 #pragma once
 
 #include "patch_advection_layout.hpp"
-#include "../../include/tensorfem/sparse_tt.hpp"
+#include "../../include/tensorfem/sparse_matrices.hpp"
+#include "BOBA/TensorTrain/TensorTrainMatrix_sparse_compression.hpp"
 
 #include <algorithm>
 #include <chrono>
+#include <memory>
 #include <vector>
 
 namespace patch_advection
@@ -53,7 +55,7 @@ inline BlockOperator assemble_patch_operator(
   stats = {};
   const auto assembly_start = std::chrono::steady_clock::now();
   const boba::Multiindexer<2> block_ids({layout.patches, layout.patches});
-  std::vector<std::vector<tensor_fem::SparseMatrixEntry>> entries(block_ids.size());
+  std::vector<std::unique_ptr<mfem::SparseMatrix>> matrices(block_ids.size());
   const int* offsets = advection.GetI();
   const int* columns = advection.GetJ();
   const double* values = advection.GetData();
@@ -109,7 +111,13 @@ inline BlockOperator assemble_patch_operator(
         const size_t global_row = static_cast<size_t>(dofs[i]);
         const size_t row_patch = layout.patch_of_dof[global_row];
         const size_t row = layout.local_of_dof[global_row];
-        entries[block_ids.index({row_patch, col_patch})].push_back({row, col, value});
+        auto& matrix = matrices[block_ids.index({row_patch, col_patch})];
+        if (!matrix)
+        {
+          matrix = std::make_unique<mfem::SparseMatrix>(
+            static_cast<int>(layout.patch_dofs), static_cast<int>(layout.patch_dofs));
+        }
+        matrix->Add(static_cast<int>(row), static_cast<int>(col), value);
       }
     }
   }
@@ -125,23 +133,58 @@ inline BlockOperator assemble_patch_operator(
   {
     for (size_t col = 0; col < layout.patches; ++col)
     {
-      const auto& block_entries = entries[block_ids.index({row, col})];
+      auto& matrix = matrices[block_ids.index({row, col})];
+      if (!matrix)
+      {
+        mask({row, col}) = 0;
+        continue;
+      }
+      matrix->Finalize();
+      const auto sparse_matrix = tensor_fem::sparse_matrix_to_boba_csr(*matrix);
+      const auto values_view = sparse_matrix.m_values.const_view();
       double norm_squared = 0.0;
-      for (const auto& entry : block_entries) { norm_squared += entry.value * entry.value; }
+      for (size_t entry = 0; entry < sparse_matrix.nnz(); ++entry)
+      {
+        norm_squared += values_view(entry) * values_view(entry);
+      }
       if (std::sqrt(norm_squared) <= 1.0e-13)
       {
         mask({row, col}) = 0;
         continue;
       }
-      tensor_fem::SparseTTCompressionStats block_stats;
-      result.blocks({row, col}) = tensor_fem::compress_sparse_matrix_to_tt_2d(
-        block_entries, {layout.mode_size, layout.mode_size},
-        {layout.mode_size, layout.mode_size}, 1.0e-12, 0.0, &block_stats);
-      stats.sparse_entries += block_stats.entries;
-      stats.reduced_unfolding_entries += block_stats.active_rows * block_stats.active_cols;
-      stats.max_active_rows = std::max(stats.max_active_rows, block_stats.active_rows);
-      stats.max_active_cols = std::max(stats.max_active_cols, block_stats.active_cols);
-      stats.max_rank = std::max(stats.max_rank, block_stats.rank);
+      auto host_operator = boba::to_dense(boba::compress_sparse_matrix_to_sparse_tt(
+        sparse_matrix, {layout.mode_size, layout.mode_size},
+        {layout.mode_size, layout.mode_size}, 1.0e-12, 0.0));
+      host_operator.svd_tolerance_relative = 1.0e-12;
+      host_operator.svd_tolerance_absolute = 0.0;
+      result.blocks({row, col}) = host_operator;
+      // Setup reporting belongs to the example, outside BoBa's compression API.
+      const boba::Multiindexer<2> modes({layout.mode_size, layout.mode_size});
+      std::vector<bool> active_left(modes.size()), active_right(modes.size());
+      const auto offsets_view = sparse_matrix.m_row_offsets.const_view();
+      const auto columns_view = sparse_matrix.m_column_indices.const_view();
+      for (size_t matrix_row = 0; matrix_row < sparse_matrix.rows(); ++matrix_row)
+      {
+        const auto [rx, ry] = modes.multiindex(matrix_row);
+        for (auto entry = offsets_view(matrix_row);
+             entry < offsets_view(matrix_row + 1); ++entry)
+        {
+          if (std::abs(values_view(static_cast<size_t>(entry))) <= 0.0) { continue; }
+          const auto [cx, cy] = modes.multiindex(
+            static_cast<size_t>(columns_view(static_cast<size_t>(entry))));
+          active_left[modes.index({rx, cx})] = true;
+          active_right[modes.index({ry, cy})] = true;
+          ++stats.sparse_entries;
+        }
+      }
+      const size_t active_rows = static_cast<size_t>(
+        std::count(active_left.begin(), active_left.end(), true));
+      const size_t active_cols = static_cast<size_t>(
+        std::count(active_right.begin(), active_right.end(), true));
+      stats.reduced_unfolding_entries += active_rows * active_cols;
+      stats.max_active_rows = std::max(stats.max_active_rows, active_rows);
+      stats.max_active_cols = std::max(stats.max_active_cols, active_cols);
+      stats.max_rank = std::max(stats.max_rank, result.blocks({row, col}).ranks()[1]);
       mask({row, col}) = 1;
       ++result.nonzero_blocks;
     }

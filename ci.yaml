@@ -49,8 +49,8 @@
     default:
       inputs: " "
 
-  test_sparse_tt:
-    sparse_matrix_compression:
+  test_sparse_matrices:
+    mfem_to_csr:
       inputs: " "
 
   test_advection_boundary:
@@ -59,6 +59,9 @@
 
   example_advection:
     # No scheme flags run and compare all three schemes.
+    kronecker_sum_lowmem:
+      inputs: "--resolution 8 --end_time 0.1 --explicit_tt --explicit_full --max_l2_error 0.04"
+      environment: "TTMVEC_METHOD=LOWMEM"
     factorized_operator_n128:
       inputs: "--resolution 128 --end_time 0.1 --amen_max_direct_solve_size 1800 --max_l2_error 0.0005 --max_implicit_difference 0.01"
     implicit_only_cardinal:
