@@ -7,6 +7,13 @@
 - For TensorFEM CI-dependent C++ behavior, use `tensor_fem::is_tensorfem_ci()` with `if constexpr`. Keep preprocessor selection inside that helper, following BoBa's `is_ci_mode()` pattern.
 - Consult [skills/tensorfem-build/SKILL.md](skills/tensorfem-build/SKILL.md) for targeted build and variant checks. `tpl/BoBa/AGENTS.md` is a reference for BoBa internals; keep vendored `tpl/` files unchanged for TensorFEM tasks.
 
+## Documentation style
+
+- Every new or modified function must have a concise Doxygen comment, including methods, constructors, and internal helpers. Explain its purpose, inputs, output or mutation, and important preconditions, ownership rules, or numerical assumptions.
+- Document nontrivial callbacks at their definitions, including solver contracts, rounding, and diagnostic side effects.
+- Every new test file and test case must explain the behavior being verified, why the case matters, and the analytic solution, independent reference, or invariant used for comparison. Explain numerical tolerances and convergence thresholds where they are not obvious; document test helpers as functions too.
+- Use clear names and concise comments together. Avoid comments that merely narrate each line, and keep documentation aligned with behavior changes.
+
 ## CI test system
 
 - Add executable cases under the executable name in `ci.yaml`; the key must match a Makefile-built executable basename. The active `cpu_build_and_test` job in `.czgitlab-ci.yml` builds debug and release variants with `make all` and invokes BoBa's `ci.py` for each. The accelerator job definitions are currently hidden GitLab templates (their names begin with `.`). Individual cases do not belong in the GitLab job script.
