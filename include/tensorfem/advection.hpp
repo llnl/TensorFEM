@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -180,17 +181,24 @@ template<typename inflow_functionlike_t, typename velocity_A_t, typename velocit
  * @tparam coeff_t MFEM-compatible vector coefficient type.
  * @param fes Finite element space for the bilinear form.
  * @param vfc Velocity or direction coefficient.
+ * @param assembly_level Optional MFEM assembly level. If omitted, use FULL
+ * above 1D and MFEM's default in 1D. FULL and LEGACY produce sparse matrices.
  * @return Sparse matrix owned by the finalized MFEM bilinear form result.
  */
 template<typename coeff_t>
 mfem::SparseMatrix L_matrix_core(
    mfem::FiniteElementSpace& fes,
-   coeff_t& vfc)
+   coeff_t& vfc,
+   std::optional<mfem::AssemblyLevel> assembly_level = std::nullopt)
 {
    checkpoint();
    checkpoint();
    mfem::BilinearForm L_operator(&fes);
-   if(fes.GetMesh()->Dimension() > 1)
+   if(assembly_level)
+   {
+      L_operator.SetAssemblyLevel(*assembly_level);
+   }
+   else if(fes.GetMesh()->Dimension() > 1)
    {
       L_operator.SetAssemblyLevel(mfem::AssemblyLevel::FULL);
    }
@@ -238,6 +246,8 @@ mfem::SparseMatrix L_matrix_core(
  * @param function_A Callable evaluated as `A(x)`.
  * @param feOrder Polynomial order of the finite element basis.
  * @param Nx Number of elements in the logical direction.
+ * @param assembly_level Optional MFEM assembly level; defaults to MFEM's
+ * default in 1D.
  * @return BoBa matrix in 1D TensorFEM ordering.
  */
 template<typename functionlike_A_t>
@@ -245,7 +255,8 @@ template<typename functionlike_A_t>
    mfem::FiniteElementSpace& fes,
    const functionlike_A_t& function_A,
    size_t feOrder,
-   size_t Nx)
+   size_t Nx,
+   std::optional<mfem::AssemblyLevel> assembly_level = std::nullopt)
 {
    // convert a function call like "y = f(x)"  into "f(x, y)"
    auto lambda_func = [=](const mfem::Vector &x, mfem::Vector &y)
@@ -256,7 +267,7 @@ template<typename functionlike_A_t>
    mfem::VectorFunctionCoefficient vfc(1, lambda_func);
 
    // Get mfem matrix
-   auto L_matrix_mfem_ordering = sparse_matrix_to_boba_matrix(L_matrix_core(fes, vfc));
+   auto L_matrix_mfem_ordering = sparse_matrix_to_boba_matrix(L_matrix_core(fes, vfc, assembly_level));
    auto basis_size = feOrder + 1_z;
 
    // reshape to matrix
@@ -279,10 +290,15 @@ template<typename functionlike_A_t>
  * @param fes Finite element space for the operator.
  * @param function_2d_A Callable evaluated as the x velocity component.
  * @param function_2d_B Callable evaluated as the y velocity component.
+ * @param assembly_level Optional MFEM assembly level; defaults to FULL in 2D.
  * @return MFEM sparse matrix using MFEM degree-of-freedom ordering.
  */
 template<typename functionlike_A_t, typename functionlike_B_t>
-mfem::SparseMatrix L_matrix_2d_mfem(mfem::FiniteElementSpace& fes, const functionlike_A_t& function_2d_A, const functionlike_B_t& function_2d_B)
+mfem::SparseMatrix L_matrix_2d_mfem(
+   mfem::FiniteElementSpace& fes,
+   const functionlike_A_t& function_2d_A,
+   const functionlike_B_t& function_2d_B,
+   std::optional<mfem::AssemblyLevel> assembly_level = std::nullopt)
 {
    checkpoint();
    auto lambda_func = [=](const mfem::Vector &x, mfem::Vector &y)
@@ -296,7 +312,7 @@ mfem::SparseMatrix L_matrix_2d_mfem(mfem::FiniteElementSpace& fes, const functio
 
    // Get mfem matrix
    checkpoint();
-   return L_matrix_core(fes, vfc);
+   return L_matrix_core(fes, vfc, assembly_level);
 }
 
 /**
@@ -305,14 +321,22 @@ mfem::SparseMatrix L_matrix_2d_mfem(mfem::FiniteElementSpace& fes, const functio
  * This wraps `L_matrix_2d_mfem`, copies the MFEM matrix to BoBa, and permutes it
  * with `mfem_ordering_to_tensorfem_ordering`.
  *
+ * @param assembly_level Optional MFEM assembly level; defaults to FULL in 2D.
+ *
  * @see L_matrix_2d_mfem
  * @see mfem_ordering_to_tensorfem_ordering
  */
 template<typename functionlike_A_t, typename functionlike_B_t>
-::boba::Matrix<space, double> L_matrix_2d(mfem::FiniteElementSpace& fes, const functionlike_A_t& function_2d_A, const functionlike_B_t& function_2d_B, size_t feOrder, size_t Nx, size_t Ny)
+::boba::Matrix<space, double> L_matrix_2d(
+   mfem::FiniteElementSpace& fes,
+   const functionlike_A_t& function_2d_A,
+   const functionlike_B_t& function_2d_B,
+   size_t feOrder, size_t Nx, size_t Ny,
+   std::optional<mfem::AssemblyLevel> assembly_level = std::nullopt)
 {
    // Get mfem matrix
-   auto L_matrix_mfem_ordering = sparse_matrix_to_boba_matrix(L_matrix_2d_mfem(fes, std::forward<const functionlike_A_t&>(function_2d_A), std::forward<const functionlike_B_t&>(function_2d_B)));
+   auto L_matrix_mfem_ordering = sparse_matrix_to_boba_matrix(L_matrix_2d_mfem(
+      fes, function_2d_A, function_2d_B, assembly_level));
    auto basis_size = feOrder + 1_z;
 
    return mfem_ordering_to_tensorfem_ordering(L_matrix_mfem_ordering, Nx, basis_size, Ny);

@@ -117,9 +117,31 @@ The reusable linear tensor train step and checked AMEn solve live in
 The SSP RK3 step lives in `include/tensorfem/tensor_fem_explicit.hpp`.
 Advection assembly, boundary-condition vectors, and separable operator constructors live in
 `include/tensorfem/advection.hpp`. Its `L_matrix_*`
-constructors retain their transpose and DGTrace formulation. The example uses
-the separate nonconservative DG assembly for its discrete update and operator
-check. General mesh and mass matrix constructors and element-block mass
+constructors retain their transpose and DGTrace formulation. A trailing optional
+`mfem::AssemblyLevel` selects assembly, for example
+`L_matrix_2d_mfem(fes, velocity_x, velocity_y, mfem::AssemblyLevel::LEGACY)`.
+Omitting it preserves FULL above 1D and LEGACY (MFEM's default) in 1D.
+
+| Assembly level | How MFEM constructs the matrix |
+| --- | --- |
+| `LEGACY` | Uses the traditional host loops over elements and faces, with standard finite-element trace evaluation. |
+| `FULL` | Uses element/face assembly kernels and restriction operators to build the global sparse matrix. This path supports MFEM device execution when the backend and integrators support it. |
+
+Both produce a fully assembled global sparse matrix for the supplied DG form.
+The choice changes the assembly implementation; it preserves the specified
+volume and flux terms. Mesh, basis, and integrator compatibility can differ
+between the paths. FULL follows MFEM's device configuration; BoBa's execution
+space is a separate setting.
+
+MFEM also provides `ELEMENT` (stores local dense element matrices), `PARTIAL`
+(stores quadrature data), and `NONE` (matrix-free application). Those levels
+do not provide the global sparse matrix required by these `L_matrix_*` APIs.
+`test_advection_assembly` checks FULL and LEGACY against direct MFEM assembly.
+
+The assembly-level argument is a C++ API setting. The example's `--explicit_full`
+and `--explicit_tt` flags select the state representation and time-stepping path.
+The example uses the separate nonconservative DG assembly for its discrete update
+and operator check. General mesh and mass matrix constructors and element-block mass
 inversion remain in `tensor_fem.hpp`.
 The example keeps its model in `advection_problem.hpp`, options in
 `advection_input.hpp`, operator checks in `advection_operators.hpp`, and

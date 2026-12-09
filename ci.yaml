@@ -53,6 +53,10 @@
     mfem_to_csr:
       inputs: " "
 
+  test_advection_assembly:
+    full_and_legacy:
+      inputs: " "
+
   test_advection_boundary:
     centered_sides_and_exact_solution:
       inputs: " "
