@@ -61,10 +61,15 @@ int main(int argc, char* argv[])
 
     mfem::FiniteElementSpace fes(&mesh, &fec);
 
-    // Call the helper to extract the quadrature points from the mesh.
-    // Since the mesh is 1-D, the quadrature points are stored in a
-    // boba::Vector of size Nq * Ne.
-    auto x_quad = tensor_fem::quad_points_to_boba_vector_1d(mesh, fes, order);
+    const tensor_fem::FESQuadratureMap quadrature(fes);
+    const auto legacy_B = tensor_fem::make_B_matrix_1d(fes);
+    const auto legacy_weights = tensor_fem::make_W_vector_1d(fes);
+    const auto legacy_coordinates = tensor_fem::quad_points_to_boba_vector_1d(mesh, fes, order);
+    const boba::Vector<boba::host_space, double> x_quad = quadrature.coordinates;
+    pass_or_fail(check, boba::norm_difference_inf(quadrature.B, legacy_B), 1.0e-14);
+    pass_or_fail(check, boba::norm_difference_inf(quadrature.BT, legacy_B.transpose()), 1.0e-14);
+    pass_or_fail(check, boba::norm_difference_inf(quadrature.weights, legacy_weights), 1.0e-14);
+    pass_or_fail(check, boba::norm_difference_inf(x_quad, legacy_coordinates), 1.0e-14);
 
     // Reconstruct the same integration rule used by the helper.
     const mfem::Geometry::Type geom = mesh.GetElementBaseGeometry(0);
@@ -83,19 +88,36 @@ int main(int argc, char* argv[])
     const double h = L / static_cast<double>(Ne);
     const double tol = 1e-14;
 
-    const auto x_quad_view = x_quad.const_view();
-
-    for (size_t e = 0_z; e < Ne; ++e)
+    const auto& custom_ir = mfem::IntRules.Get(geom, ir_order + 2);
+    const tensor_fem::FESQuadratureMap custom_quadrature(fes, custom_ir);
+    for (const auto& [setup, rule] : {std::pair{&quadrature, &ir},
+                                     std::pair{&custom_quadrature, &custom_ir}})
     {
-      for (size_t q = 0_z; q < Nq; ++q)
+      const size_t points_per_element = static_cast<size_t>(rule->GetNPoints());
+      pass_or_fail_bool(check, setup->B.rows() == Ne * points_per_element);
+      const boba::Vector<boba::host_space, double> coordinates = setup->coordinates;
+      const boba::Vector<boba::host_space, double> weights = setup->weights;
+      const auto coordinate_view = coordinates.const_view();
+      const auto weight_view = weights.const_view();
+      double coordinate_error = 0.0;
+      double weight_error = 0.0;
+      for (size_t e = 0_z; e < Ne; ++e)
       {
-        const size_t idx = q + Nq * e;
-
-        const double x_ref = ir.IntPoint(static_cast<int>(q)).x;
-        const double x_true = static_cast<double>(e) * h + h * x_ref;
-
-        pass_or_fail(check, boba::abs(x_quad_view({idx}) - x_true), tol);
+        for (size_t q = 0_z; q < points_per_element; ++q)
+        {
+          const size_t idx = q + points_per_element * e;
+          const auto& ip = rule->IntPoint(static_cast<int>(q));
+          const double x_true = static_cast<double>(e) * h + h * ip.x;
+          coordinate_error = std::max(coordinate_error, std::abs(coordinate_view(idx) - x_true));
+          weight_error = std::max(weight_error, std::abs(weight_view(idx) - h * ip.weight));
+        }
       }
+      pass_or_fail(check, coordinate_error, tol);
+      pass_or_fail(check, weight_error, tol);
+      boba::Vector<space, double> dofs({setup->B.cols()}), values({setup->B.rows()});
+      dofs.fill_with(1.0);
+      values.fill_with(1.0);
+      pass_or_fail(check, boba::norm_difference_inf(setup->B * dofs, values), tol);
     }
   }
 

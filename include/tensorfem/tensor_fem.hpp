@@ -400,6 +400,18 @@ inline void apply_inverse_dg_mass_to_vector(
    }
 }
 
+namespace detail
+{
+inline const mfem::IntegrationRule& default_fe_quadrature_rule_1d(
+   mfem::FiniteElementSpace& fes)
+{
+   boba_always_assert_equal(fes.GetMesh()->Dimension(), 1, "Expected a 1D finite element space.");
+   boba_always_assert(fes.GetNE() > 0, "Expected a nonempty finite element space.");
+   return mfem::IntRules.Get(fes.GetMesh()->GetElementBaseGeometry(0),
+                            2 * fes.GetFE(0)->GetOrder() + 2);
+}
+} // namespace detail
+
 /**
  * @brief Build the 1D interpolation matrix from element dofs to quadrature values.
  *
@@ -407,31 +419,26 @@ inline void apply_inverse_dg_mass_to_vector(
  * Integration weights are not folded into `B^T` in TensorFEM.
  *
  * @param fes One-dimensional finite element space.
+ * @param ir Integration rule shared with weights and physical coordinates.
  * @return BoBa matrix mapping element dofs to element quadrature points.
  *
  * @see https://mfem.org/performance/
  */
 ::boba::Matrix<space, double> make_B_matrix_1d(
-   mfem::FiniteElementSpace& fes)
+   mfem::FiniteElementSpace& fes,
+   const mfem::IntegrationRule& ir)
 {
    BOBA_CALI_MARK
    checkpoint();
    auto* mesh = fes.GetMesh();
    boba_always_assert_equal(mesh->Dimension(), 1, "fes is not expected dimensionality.");
 
-   size_t num_elements = fes.GetNE();
-   const mfem::FiniteElement &typical_fe = *fes.GetTypicalFE();
-   mfem::Geometry::Type geom = mesh->GetElementBaseGeometry(0);
-
    checkpoint();
    //boba_always_assert_equal(mfem::ElementDofOrdering::LEXICOGRAPHIC, mfem::ElementDofOrdering(mfem::GetEVectorOrdering(pfes_xy)), "FES is not in tensor ordering!");
 
-   auto feOrder = fes.GetFE(0)->GetOrder();
    const size_t nd = fes.GetFE(0)->GetDof();
    const size_t ne = mesh->GetNE();
 
-   int ir_order = 2*feOrder + 2;
-   const mfem::IntegrationRule &ir = mfem::IntRules.Get(geom, ir_order);
    const size_t nq = ir.GetNPoints();
 
    boba::Multiindexer<2> B_rows({nq, ne});
@@ -467,6 +474,12 @@ inline void apply_inverse_dg_mass_to_vector(
    return B_matrix;
 }
 
+/** @brief Build the 1D basis matrix using the default quadrature order 2p + 2. */
+::boba::Matrix<space, double> make_B_matrix_1d(mfem::FiniteElementSpace& fes)
+{
+   return make_B_matrix_1d(fes, detail::default_fe_quadrature_rule_1d(fes));
+}
+
 /**
  * @brief Build the 1D vector of physical quadrature weights.
  *
@@ -474,31 +487,26 @@ inline void apply_inverse_dg_mass_to_vector(
  * separate vector.
  *
  * @param fes One-dimensional finite element space.
+ * @param ir Integration rule shared with the basis matrix and coordinates.
  * @return BoBa vector containing integration weights and transformation values.
  *
  * @see https://mfem.org/performance/
  */
 ::boba::Vector<space, double> make_W_vector_1d(
-   mfem::FiniteElementSpace& fes)
+   mfem::FiniteElementSpace& fes,
+   const mfem::IntegrationRule& ir)
 {
    BOBA_CALI_MARK
    checkpoint();
    auto* mesh = fes.GetMesh();
    boba_always_assert_equal(mesh->Dimension(), 1, "fes is not expected dimensionality.");
 
-   size_t num_elements = fes.GetNE();
-   const mfem::FiniteElement &typical_fe = *fes.GetTypicalFE();
-   mfem::Geometry::Type geom = mesh->GetElementBaseGeometry(0);
-
    checkpoint();
    //boba_always_assert_equal(mfem::ElementDofOrdering::LEXICOGRAPHIC, mfem::ElementDofOrdering(mfem::GetEVectorOrdering(pfes_xy)), "FES is not in tensor ordering!");
 
-   auto feOrder = fes.GetFE(0)->GetOrder();
    const size_t nd = fes.GetFE(0)->GetDof();
    const size_t ne = mesh->GetNE();
 
-   int ir_order = 2*feOrder + 2;
-   const mfem::IntegrationRule &ir = mfem::IntRules.Get(geom, ir_order);
    const size_t nq = ir.GetNPoints();
 
    boba::Multiindexer<2> W_mider({nq, ne});
@@ -527,6 +535,12 @@ inline void apply_inverse_dg_mass_to_vector(
 
    checkpoint();
    return W_vector;
+}
+
+/** @brief Build physical 1D weights using the default quadrature order 2p + 2. */
+::boba::Vector<space, double> make_W_vector_1d(mfem::FiniteElementSpace& fes)
+{
+   return make_W_vector_1d(fes, detail::default_fe_quadrature_rule_1d(fes));
 }
 
 /**
@@ -1368,12 +1382,12 @@ mfem::GridFunction make_gf_2d(
  * @brief Build a BoBa vector of physical quadrature coordinates for a 1D MFEM mesh.
  *
  * The output is ordered by element-local quadrature point index and element index.
+ * @param ir Integration rule shared with the basis matrix and weights.
  */
 
 ::boba::Vector<host_space, double> quad_points_to_boba_vector_1d(
    mfem::Mesh& mesh,
-   mfem::FiniteElementSpace& fes,
-   size_t feOrder)
+   const mfem::IntegrationRule& ir)
 {
    BOBA_CALI_MARK
    checkpoint();
@@ -1382,10 +1396,6 @@ mfem::GridFunction make_gf_2d(
 
    const size_t ne = mesh.GetNE();
 
-   // Make sure that the order of the quadrature rule is the same as in B and W
-   const mfem::Geometry::Type geom = mesh.GetElementBaseGeometry(0);
-   const int ir_order = 2 * static_cast<int>(feOrder) + 2;
-   const mfem::IntegrationRule& ir = mfem::IntRules.Get(geom, ir_order);
    const size_t nq = ir.GetNPoints();
 
    boba::Tensor<2, host_space, double> tensor_x({nq, ne});
@@ -1411,6 +1421,62 @@ mfem::GridFunction make_gf_2d(
 
    return x_vector;
 }
+
+/** @brief Extract physical 1D coordinates using quadrature order 2 * feOrder + 2. */
+::boba::Vector<host_space, double> quad_points_to_boba_vector_1d(
+   mfem::Mesh& mesh,
+   mfem::FiniteElementSpace& fes,
+   size_t feOrder)
+{
+   boba_always_assert_equal(mesh.Dimension(), 1, "Expected a 1D mesh.");
+   boba_always_assert(mesh.GetNE() > 0, "Expected a nonempty mesh.");
+   const auto& ir = mfem::IntRules.Get(mesh.GetElementBaseGeometry(0),
+                                     2 * static_cast<int>(feOrder) + 2);
+   return quad_points_to_boba_vector_1d(mesh, ir);
+}
+
+/**
+ * @brief Owned FE quadrature data for a nonempty 1D mesh with equal element DOF counts.
+ *
+ * Owns an element-local basis matrix `B`, its transpose `BT`, physical `weights`,
+ * and physical `coordinates`. All four components use the same integration rule
+ * and BoBa's default execution space.
+ *
+ * Basis columns use element-local DOF ordering. Quadrature points vary fastest
+ * within each element in the basis rows, weights, and coordinates. The data
+ * remains valid independently of the mesh and integration rule.
+ *
+ * @code
+ * tensor_fem::FESQuadratureMap quadrature(fes);   // rule order 2p + 2
+ * tensor_fem::FESQuadratureMap custom(fes, rule); // supplied MFEM rule
+ * @endcode
+ *
+ * The individual make_B_matrix_1d, make_W_vector_1d, and
+ * quad_points_to_boba_vector_1d helpers also accept an explicit rule; their
+ * existing calls retain their defaults.
+ */
+struct FESQuadratureMap
+{
+   boba::Matrix<space, double> B;
+   boba::Matrix<space, double> BT;
+   boba::Vector<space, double> weights;
+   boba::Vector<space, double> coordinates;
+
+   /** @brief Build every component with the supplied integration rule. */
+   FESQuadratureMap(mfem::FiniteElementSpace& fes, const mfem::IntegrationRule& ir)
+      : B(make_B_matrix_1d(fes, ir)),
+        BT(B.transpose()),
+        weights(make_W_vector_1d(fes, ir)),
+        coordinates(quad_points_to_boba_vector_1d(*fes.GetMesh(), ir))
+   {
+   }
+
+   /** @brief Build every component with the default rule of order 2p + 2. */
+   explicit FESQuadratureMap(mfem::FiniteElementSpace& fes)
+      : FESQuadratureMap(fes, detail::default_fe_quadrature_rule_1d(fes))
+   {
+   }
+};
 
 /**
  * @brief Build BoBa matrices of physical quadrature coordinates for a 2D MFEM mesh.
