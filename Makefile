@@ -60,6 +60,8 @@ all: \
 	example_advection_circle_box \
 	example_advection_empty_box \
 	test_sparse_matrices \
+	test_tensor_fes_map \
+	test_fes_quadrature_map \
 	test_advection_assembly \
 	test_advection_boundary \
 	test_explicit_integrators \
@@ -175,6 +177,24 @@ test_sparse_matrices${NAME_FLAG}.out: test_sparse_matrices${NAME_FLAG}.o boba${N
 	${LINK} -o $@ $^ ${LIBS}
 
 test_sparse_matrices${NAME_FLAG}.o: tests/test_sparse_matrices.cpp boba${NAME_FLAG}.o
+	${COMPILE} ${OPTS} ${DEPFLAGS} -c $< -o $@
+
+## Owned tensor/FE mappings and nodal sampling checks
+test_tensor_fes_map: test_tensor_fes_map${NAME_FLAG}.out
+
+test_tensor_fes_map${NAME_FLAG}.out: test_tensor_fes_map${NAME_FLAG}.o boba${NAME_FLAG}.o
+	${LINK} -o $@ $^ ${LIBS}
+
+test_tensor_fes_map${NAME_FLAG}.o: tests/test_tensor_fes_map.cpp boba${NAME_FLAG}.o
+	${COMPILE} ${OPTS} ${DEPFLAGS} -c $< -o $@
+
+## Shared FE evaluation, load, and coefficient assembly checks
+test_fes_quadrature_map: test_fes_quadrature_map${NAME_FLAG}.out
+
+test_fes_quadrature_map${NAME_FLAG}.out: test_fes_quadrature_map${NAME_FLAG}.o boba${NAME_FLAG}.o
+	${LINK} -o $@ $^ ${LIBS}
+
+test_fes_quadrature_map${NAME_FLAG}.o: tests/test_fes_quadrature_map.cpp boba${NAME_FLAG}.o
 	${COMPILE} ${OPTS} ${DEPFLAGS} -c $< -o $@
 
 ## Streaming assembly-level checks

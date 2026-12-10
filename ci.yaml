@@ -57,6 +57,14 @@
     full_and_legacy:
       inputs: " "
 
+  test_tensor_fes_map:
+    mappings_and_owned_samples:
+      inputs: " "
+
+  test_fes_quadrature_map:
+    evaluation_loads_and_coefficients:
+      inputs: " "
+
   test_advection_boundary:
     centered_sides_and_exact_solution:
       inputs: " "

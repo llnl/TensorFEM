@@ -102,15 +102,15 @@ inline BlockOperator assemble_patch_operator(
     for (size_t j = 0; j < coupled_columns.size(); ++j)
     {
       const size_t global_col = static_cast<size_t>(coupled_columns[j]);
-      const size_t col_patch = layout.patch_of_dof[global_col];
-      const size_t col = layout.local_of_dof[global_col];
+      const size_t col_patch = layout.dof_map.from_mfem[global_col].block;
+      const size_t col = layout.dof_map.from_mfem[global_col].tensor_dof;
       for (int i = 0; i < dofs.Size(); ++i)
       {
         const double value = local_operator(i, static_cast<int>(j));
         if (std::abs(value) <= 0.0) { continue; }
         const size_t global_row = static_cast<size_t>(dofs[i]);
-        const size_t row_patch = layout.patch_of_dof[global_row];
-        const size_t row = layout.local_of_dof[global_row];
+        const size_t row_patch = layout.dof_map.from_mfem[global_row].block;
+        const size_t row = layout.dof_map.from_mfem[global_row].tensor_dof;
         auto& matrix = matrices[block_ids.index({row_patch, col_patch})];
         if (!matrix)
         {

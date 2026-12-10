@@ -13,6 +13,7 @@
 
 #include "boba.hpp"
 #include "mfem.hpp"
+#include "tensor_fes_map.hpp"
 #include "tensor_fem_explicit.hpp"
 #include "tensor_fem_implicit.hpp"
 #include <algorithm>
@@ -741,7 +742,8 @@ inline const mfem::IntegrationRule& default_fe_quadrature_rule_1d(
  * `li` and `lj` are element-local indices and `ei` and `ej` are logical
  * element indices.
  *
- * @todo Support general `N * M` meshes instead of only `N * N` meshes.
+ * Uses a validated scalar nodal DG mapping. For rectangular grids or reordered
+ * blocks, construct a `TensorFESMap` explicitly and use the mapped conversions.
  */
 ::boba::Vector<space, double> gf_to_boba_vector_2d(
    mfem::Mesh& mesh,
@@ -750,49 +752,15 @@ inline const mfem::IntegrationRule& default_fe_quadrature_rule_1d(
    size_t feOrder)
 {
    BOBA_CALI_MARK
-   checkpoint();
-
-   size_t N_EI = ::boba::sqrt(mesh.GetNE());
-   size_t N_EJ = N_EI;
-   boba_always_assert_equal(int(N_EI*N_EJ), mesh.GetNE(), "Mesh element deduction failed. Could this be a block mesh (e.g. patched NURBS)?");
-   auto basis_size = feOrder+1;
-
-   boba::Tensor<4, host_space, double> tensor_gf({basis_size, basis_size, N_EI, N_EJ});
-   auto tensor_gf_view = tensor_gf.view();
-   boba::Multiindexer<2> element_mider({N_EI, N_EJ});
-
-   for (size_t ei = 0; ei < N_EI; ++ei)
-   {
-      for (size_t ej = 0; ej < N_EJ; ++ej)
-      {
-         const int e = element_mider.index({ei, ej});
-         mfem::Array<int> vdofs;
-         fes.GetElementVDofs(e, vdofs);
-         mfem::Vector func_xy_loc(vdofs.Size());
-         gf.GetSubVector(vdofs, func_xy_loc);
-
-         for (size_t li = 0; li < basis_size; ++li)
-         {
-            for (size_t lj = 0; lj < basis_size; ++lj)
-            {
-               double f = func_xy_loc[lj * basis_size + li];
-               tensor_gf_view({li, lj, ei, ej}) = f;
-            }
-         }
-      }
-   }
-
-   // move li lj ei ej to li ei lj ej
-   ::boba::permute(tensor_gf, {0, 2, 1, 3});
-
-   ::boba::Vector<host_space, double> gridfunction_vector({tensor_gf.size()});
-   gridfunction_vector.reshape(tensor_gf);
-
-   return gridfunction_vector;
+   const auto map = TensorFESMap::square(fes, feOrder);
+   return mfem_to_tensor_blocks(gf, map)(0);
 }
 
 /**
  * @brief Convert a blockwise 2D MFEM grid function to BoBa block vectors.
+ *
+ * Uses equal square blocks with contiguous element membership and a uniform
+ * scalar nodal DG basis. Use an explicit `TensorFESMap` for reordered blocks.
  *
  * @param blocks Number of logical blocks in the mesh.
  * @param mesh MFEM mesh associated with the grid function.
@@ -808,49 +776,8 @@ boba::BlockVector<::boba::Vector<space, double>> gf_to_block_boba_vector_2d(
    mfem::GridFunction& gf,
    size_t feOrder)
 {
-   size_t N_EI = ::boba::sqrt(mesh.GetNE()/blocks);
-   size_t N_EJ = N_EI;
-   boba_always_assert_equal(int(N_EI*N_EJ*blocks), mesh.GetNE(), "Mesh element deduction failed.");
-   auto basis_size = feOrder+1;
-
-   boba::BlockVector<boba::Vector<space, double>> block_vector(blocks);
-
-   // Resize blocks for next time
-   checkpoint();
-   for(size_t r = 0; r < blocks; r++)
-   {
-      boba::Tensor<4, host_space, double> tensor_gf({basis_size, basis_size, N_EI, N_EJ});
-      auto tensor_gf_view = tensor_gf.view();
-      boba::Multiindexer<3> element_mider({N_EI, N_EJ, blocks});
-
-      for (size_t ei = 0; ei < N_EI; ++ei)
-      {
-         for (size_t ej = 0; ej < N_EJ; ++ej)
-         {
-            const int e = element_mider.index({ei, ej, r});
-            mfem::Array<int> vdofs;
-            fes.GetElementVDofs(e, vdofs);
-            mfem::Vector func_xy_loc(vdofs.Size());
-            gf.GetSubVector(vdofs, func_xy_loc);
-
-            for (size_t li = 0; li < basis_size; ++li)
-            {
-               for (size_t lj = 0; lj < basis_size; ++lj)
-               {
-                  double f = func_xy_loc[lj*basis_size + li];
-                  tensor_gf_view({li, lj, ei, ej}) = f;
-               }
-            }
-         }
-      }
-
-      // move li lj ei ej to li ei lj ej
-      ::boba::permute(tensor_gf, {0, 2, 1, 3});
-
-      block_vector(r) = boba::flatten(tensor_gf);
-   }
-
-   return block_vector;
+   const auto map = TensorFESMap::square(fes, feOrder, blocks);
+   return mfem_to_tensor_blocks(gf, map);
 }
 
 /**
@@ -958,12 +885,65 @@ mfem::GridFunction make_gf_2d(
    return make_gf_2d(mesh, fes, host_vec);
 }
 
+/** @brief Scatter mapped tensor block vectors to a grid function on the same FE space. */
+template<boba::execution_space Space>
+mfem::GridFunction make_gf_2d(
+   mfem::FiniteElementSpace& fes, const TensorFESMap& map,
+   const boba::BlockVector<boba::Vector<Space, double>>& values)
+{
+   boba_always_assert_equal(static_cast<size_t>(fes.GetNDofs()), map.from_mfem.size(),
+                            "FE space no longer matches the map.");
+   mfem::GridFunction gf(&fes);
+   gf = tensor_blocks_to_mfem(values, map);
+   return gf;
+}
+
+/** @brief Scatter a single tensor-local vector using an explicit one-block FE map. */
+template<boba::execution_space Space>
+mfem::GridFunction make_gf_2d(
+   mfem::FiniteElementSpace& fes, const TensorFESMap& map,
+   const boba::Vector<Space, double>& values)
+{
+   boba_always_assert_equal(map.to_mfem.size(), size_t(1), "Expected a one-block FE map.");
+   boba::BlockVector<boba::Vector<Space, double>> blocks(1);
+   blocks(0) = values;
+   return make_gf_2d(fes, map, blocks);
+}
+
+/** @brief Scatter a two-mode tensor with the explicit map's logical shape. */
+template<boba::execution_space Space>
+mfem::GridFunction make_gf_2d(
+   mfem::FiniteElementSpace& fes, const TensorFESMap& map,
+   const boba::Tensor<2, Space, double>& values)
+{
+   boba_always_assert(values.sizes(0) == map.tensor_shape[0] &&
+                      values.sizes(1) == map.tensor_shape[1], "Unexpected tensor shape.");
+   return make_gf_2d(fes, map, boba::flatten(values));
+}
+
+/** @brief Scatter equal-shaped tensor blocks with explicit element membership. */
+template<boba::execution_space Space>
+mfem::GridFunction make_gf_2d(
+   mfem::FiniteElementSpace& fes, const TensorFESMap& map,
+   const boba::BlockVector<boba::Tensor<2, Space, double>>& values)
+{
+   boba::BlockVector<boba::Vector<Space, double>> blocks(values.block_size);
+   for (size_t block = 0; block < values.block_size; ++block)
+   {
+      boba_always_assert(values(block).sizes(0) == map.tensor_shape[0] &&
+                         values(block).sizes(1) == map.tensor_shape[1], "Unexpected tensor block shape.");
+      blocks(block) = boba::flatten(values(block));
+   }
+   return make_gf_2d(fes, map, blocks);
+}
+
 /**
  * @brief Convert a TensorFEM-ordered BoBa vector to a 2D MFEM grid function.
  *
  * The input corresponds to a logically Cartesian mesh of size `N * N`.
  *
- * @todo Support general `N * M` meshes instead of only `N * N` meshes.
+ * Uses a validated scalar nodal DG mapping. For rectangular grids or reordered
+ * blocks, construct a `TensorFESMap` explicitly and use the mapped conversions.
  */
 mfem::GridFunction make_gf_2d(
    const mfem::Mesh& mesh,
@@ -972,27 +952,7 @@ mfem::GridFunction make_gf_2d(
    size_t feOrder)
 {
    BOBA_CALI_MARK
-   checkpoint();
-   size_t N_EI = ::boba::sqrt(mesh.GetNE());
-   size_t N_EJ = N_EI;
-   boba_always_assert_equal(int(N_EI*N_EJ), mesh.GetNE(), "Only square Cartesian meshes are supported.");
-
-   mfem::GridFunction gf(&fes);
-
-   auto vec_view = vec.view();
-
-   ::boba::Multiindexer<4> vec_mider({feOrder+1, N_EI, feOrder+1, N_EJ});
-   ::boba::Multiindexer<4> gf_mider({feOrder+1, feOrder+1, N_EI, N_EJ});
-
-   for(size_t long_id = 0; long_id < gf_mider.size(); long_id++)
-   {
-      auto [li, lj, ei, ej] = gf_mider.multiindex(long_id);
-      auto vec_id = vec_mider.index({li, ei, lj, ej});
-      auto gf_id = gf_mider.index({li, lj, ei, ej});
-      gf(gf_id) = vec_view(vec_id);
-   }
-
-   return gf;
+   return make_gf_2d(fes, TensorFESMap::square(fes, feOrder), vec);
 }
 
 /**
@@ -1019,7 +979,8 @@ mfem::GridFunction make_gf_2d(
  * @brief Convert a TensorFEM-ordered BoBa tensor to a 2D MFEM grid function.
  *
  * This is useful when the tensor corresponds to a 2D finite element space with
- * layout `tensor([li ei], [lj ej])`.
+ * layout `tensor([li ei], [lj ej])` on a square logical grid. Requires a uniform
+ * scalar nodal DG basis; values are scattered through `GetElementDofs`.
  */
 mfem::GridFunction make_gf_2d(
    const mfem::Mesh& mesh,
@@ -1028,34 +989,15 @@ mfem::GridFunction make_gf_2d(
    size_t feOrder)
 {
    BOBA_CALI_MARK
-   checkpoint();
-   size_t N_EI = ::boba::sqrt(mesh.GetNE());
-   size_t N_EJ = N_EI;
-   mfem::GridFunction gf(&fes);
-
-   auto vec_view = vec.view();
-
-   ::boba::Multiindexer<2> tensor_mider_I({feOrder+1, N_EI});
-   ::boba::Multiindexer<2> tensor_mider_J({feOrder+1, N_EJ});
-   ::boba::Multiindexer<4> gf_mider({feOrder+1, feOrder+1, N_EI, N_EJ});
-
-   for(size_t long_id = 0; long_id < gf_mider.size(); long_id++)
-   {
-      auto [li, lj, ei, ej] = gf_mider.multiindex(long_id);
-      auto id1 = tensor_mider_I.index({li, ei});
-      auto id2 = tensor_mider_J.index({lj, ej});
-      auto gf_id = gf_mider.index({li, lj, ei, ej});
-      gf(gf_id) = vec_view({id1, id2});
-   }
-
-   checkpoint();
-   return gf;
+   return make_gf_2d(fes, TensorFESMap::square(fes, feOrder), vec);
 }
 
 /**
  * @brief Convert blockwise TensorFEM-ordered BoBa tensors to a 2D MFEM grid function.
  *
- * Each block is interpreted with layout `tensor([li ei], [lj ej])`.
+ * Each equal square block is interpreted with layout `tensor([li ei], [lj ej])`
+ * and contiguous element membership. Requires a uniform scalar nodal DG basis;
+ * use the explicit-map overload for reordered membership.
  */
 mfem::GridFunction make_gf_2d(
    const mfem::Mesh& mesh,
@@ -1063,41 +1005,7 @@ mfem::GridFunction make_gf_2d(
    const boba::BlockVector<::boba::Tensor<2, host_space, double>>& vec,
    size_t feOrder)
 {
-   checkpoint();
-   size_t blocks = vec.block_size;
-   size_t elements_per_block = mesh.GetNE()/blocks;
-   size_t N_EI = boba::sqrt(elements_per_block);
-   size_t N_EJ = N_EI;
-   boba_always_assert_equal(N_EI*N_EJ*blocks, size_t(mesh.GetNE()), "Element count deduction failed.");
-   const size_t nd = fes.GetFE(0)->GetDof();
-   auto nd_1d = boba::sqrt(nd);
-   boba_always_assert_equal(nd_1d*nd_1d, size_t(fes.GetFE(0)->GetDof()), "Uneven number of elements per block!");
-
-   checkpoint();
-   mfem::GridFunction gf(&fes);
-
-   checkpoint();
-   ::boba::Multiindexer<2> tensor_mider_I({nd_1d, N_EI});
-   ::boba::Multiindexer<2> tensor_mider_J({nd_1d, N_EJ});
-   ::boba::Multiindexer<4> gf_block_mider({nd_1d, nd_1d, N_EI, N_EJ});
-   ::boba::Multiindexer<5> gf_mider({nd_1d, nd_1d, N_EI, N_EJ, blocks});
-
-   checkpoint();
-   for(size_t block = 0; block < blocks; block++)
-   {
-      auto vec_view = vec(block).view();
-      for(size_t long_id = 0; long_id < gf_block_mider.size(); long_id++)
-      {
-         auto [li, lj, ei, ej] = gf_block_mider.multiindex(long_id);
-         auto id1 = tensor_mider_I.index({li, ei});
-         auto id2 = tensor_mider_J.index({lj, ej});
-         auto gf_id = gf_mider.index({li, lj, ei, ej, block});
-         gf(gf_id) = vec_view({id1, id2});
-      }
-   }
-
-   checkpoint();
-   return gf;
+   return make_gf_2d(fes, TensorFESMap::square(fes, feOrder, vec.block_size), vec);
 }
 
 /**
@@ -1449,6 +1357,9 @@ mfem::GridFunction make_gf_2d(
  * @code
  * tensor_fem::FESQuadratureMap quadrature(fes);   // rule order 2p + 2
  * tensor_fem::FESQuadratureMap custom(fes, rule); // supplied MFEM rule
+ * auto values = quadrature.evaluate(field, spatial_mode);
+ * auto load = quadrature.weighted_load(values, spatial_mode);
+ * auto mass = quadrature.coefficient_matrix(coefficient_at_quadrature);
  * @endcode
  *
  * The individual make_B_matrix_1d, make_W_vector_1d, and
@@ -1475,6 +1386,190 @@ struct FESQuadratureMap
    explicit FESQuadratureMap(mfem::FiniteElementSpace& fes)
       : FESQuadratureMap(fes, detail::default_fe_quadrature_rule_1d(fes))
    {
+   }
+
+   /**
+    * @brief Evaluate a dense field at quadrature along spatial_mode using B.
+    * @return Owned values in the input execution space with other modes unchanged.
+    * @pre The selected mode has B.cols() element-local DOFs.
+    */
+   template<size_t D, boba::execution_space Space>
+   boba::Tensor<D, Space, double> evaluate(
+      const boba::Tensor<D, Space, double>& field, size_t spatial_mode = 0) const
+   {
+      return apply_matrix(B, field, spatial_mode);
+   }
+
+   /** @brief Evaluate one TT mode with B, retaining ranks and truncation settings. */
+   template<size_t D, boba::execution_space Space>
+   boba::TensorTrain<D, Space, double> evaluate(
+      const boba::TensorTrain<D, Space, double>& field, size_t spatial_mode = 0) const
+   {
+      return apply_matrix(B, field, spatial_mode);
+   }
+
+   /**
+    * @brief Multiply dense quadrature values by physical weights on spatial_mode.
+    * @return Owned values; no weights are applied to the other modes.
+    * @pre The selected mode has weights.size() quadrature points.
+    */
+   template<size_t D, boba::execution_space Space>
+   boba::Tensor<D, Space, double> apply_weights(
+      const boba::Tensor<D, Space, double>& values, size_t spatial_mode = 0) const
+   {
+      boba_always_assert(spatial_mode < D, "Invalid spatial mode.");
+      boba_always_assert_equal(values.sizes(spatial_mode), weights.size(),
+                               "Quadrature extent does not match the map.");
+      boba::Vector<Space, double> local_weights = weights;
+      auto result = values;
+      auto out = result.view();
+      const auto w = local_weights.const_view();
+      /** @brief Scale each entry by its spatial quadrature weight. */
+      boba::loop<Space, 1>(out.size(),
+         [=] __boba_host_device__ (boba::index_t index)
+         { out(index) *= w(out.multiindex(index)[spatial_mode]); });
+      return result;
+   }
+
+   /** @brief Weight one TT core, preserving all ranks and truncation settings. */
+   template<size_t D, boba::execution_space Space>
+   boba::TensorTrain<D, Space, double> apply_weights(
+      const boba::TensorTrain<D, Space, double>& values, size_t spatial_mode = 0) const
+   {
+      boba_always_assert(spatial_mode < D, "Invalid spatial mode.");
+      boba_always_assert_equal(values.sizes(spatial_mode), weights.size(),
+                               "Quadrature extent does not match the map.");
+      boba::Vector<Space, double> local_weights = weights;
+      auto result = values;
+      auto out = result.cores[spatial_mode].view();
+      const auto w = local_weights.const_view();
+      /** @brief Apply the physical weight without changing connecting ranks. */
+      boba::loop<Space, 3>(out.sizes(),
+         [=] __boba_host_device__ (boba::Array<boba::index_t, 3> i)
+         { out(i) *= w(i[1]); });
+      return result;
+   }
+
+   /**
+    * @brief Form BT * (weights * values) on a dense or TT spatial mode.
+    * @param values Unweighted quadrature values in this map's ordering.
+    * @return Owned FE load in the input execution space; no mass inversion.
+    */
+   template<class Field>
+   Field weighted_load(const Field& values, size_t spatial_mode = 0) const
+   {
+      return Field(apply_matrix(BT, apply_weights(values, spatial_mode), spatial_mode));
+   }
+
+   /**
+    * @brief Assemble BT * diag(weights * coefficient) * B without mass inversion.
+    * @param coefficient Scalar values at this map's quadrature points.
+    * @return Owned dense FE matrix in the coefficient's execution space.
+    */
+   template<boba::execution_space Space>
+   boba::Matrix<Space, double> coefficient_matrix(
+      const boba::Vector<Space, double>& coefficient) const
+   {
+      boba::Vector<Space, double> weighted_coefficient(apply_weights(coefficient));
+      boba::Matrix<Space, double> weighted_B = B;
+      boba::Matrix<Space, double> local_BT = BT;
+      boba::apply_as_diagonal_left_in_place(weighted_coefficient, weighted_B);
+      return local_BT * weighted_B;
+   }
+
+   /**
+    * @brief Assemble a coefficient TTM without decompressing the supplied TT.
+    *
+    * The spatial mode becomes BT * diag(weights * coefficient) * B; every other
+    * mode is a diagonal channel. Connecting ranks and truncation settings are
+    * retained with no additional rounding. Returns cores in the input space.
+    * @pre The spatial mode uses this map's quadrature ordering and extent.
+    */
+   template<size_t D, boba::execution_space Space>
+   boba::TensorTrainMatrix<D, Space, double> coefficient_matrix(
+      const boba::TensorTrain<D, Space, double>& coefficient,
+      size_t spatial_mode = 0) const
+   {
+      const auto weighted = apply_weights(coefficient, spatial_mode);
+      boba::TensorTrainMatrix<D, Space, double> result;
+      result.svd_tolerance_relative = coefficient.svd_tolerance_relative;
+      result.svd_tolerance_absolute = coefficient.svd_tolerance_absolute;
+      result.max_ranks = coefficient.max_ranks;
+      boba::Matrix<Space, double> local_B = B;
+      boba::Matrix<Space, double> local_BT = BT;
+      for (size_t mode = 0; mode < D; ++mode)
+      {
+         const auto core = weighted.cores[mode].const_view();
+         if (mode == spatial_mode)
+         {
+            boba::Tensor<4, Space, double> sampled_basis(
+               {core.sizes(0), core.sizes(1), B.cols(), core.sizes(2)});
+            auto out = sampled_basis.view();
+            const auto basis = local_B.const_view();
+            /** @brief Multiply each spatial coefficient slice by the trial basis. */
+            boba::loop<Space, 1>(out.size(),
+               [=] __boba_host_device__ (boba::index_t index)
+               {
+                  const auto i = out.multiindex(index);
+                  out(index) = core({i[0], i[1], i[3]}) * basis({i[1], i[2]});
+               });
+            result.cores[mode] = boba::tensor_contraction<1>(
+               {'i', 'q'}, local_BT, {'l', 'q', 'j', 'r'}, sampled_basis,
+               {'l', 'i', 'j', 'r'});
+         }
+         else
+         {
+            result.cores[mode].resize(
+               {core.sizes(0), core.sizes(1), core.sizes(1), core.sizes(2)});
+            auto out = result.cores[mode].view();
+            /** @brief Embed an auxiliary coefficient mode as a diagonal channel. */
+            boba::loop<Space, 1>(out.size(),
+               [=] __boba_host_device__ (boba::index_t index)
+               {
+                  const auto i = out.multiindex(index);
+                  out(index) = i[1] == i[2] ? core({i[0], i[1], i[3]}) : 0.0;
+               });
+         }
+      }
+      return result;
+   }
+
+private:
+   /** @brief Apply an FE matrix to one dense mode, preserving the mode order. */
+   template<size_t D, boba::execution_space Space>
+   static boba::Tensor<D, Space, double> apply_matrix(
+      const boba::Matrix<space, double>& matrix,
+      const boba::Tensor<D, Space, double>& values, size_t mode)
+   {
+      boba_always_assert(mode < D, "Invalid spatial mode.");
+      boba_always_assert_equal(values.sizes(mode), matrix.cols(),
+                               "Spatial extent does not match the FE matrix.");
+      boba::Matrix<Space, double> local_matrix = matrix;
+      auto result = boba::tensor_contraction<1>(local_matrix, values, {1}, {mode});
+      boba::Array<boba::index_t, D> permutation;
+      for (size_t i = 0; i < D; ++i)
+      {
+         permutation[i] = i < mode ? i + 1 : (i == mode ? 0 : i);
+      }
+      boba::permute(result, permutation);
+      return result;
+   }
+
+   /** @brief Apply an FE matrix to one TT core without changing other cores. */
+   template<size_t D, boba::execution_space Space>
+   static boba::TensorTrain<D, Space, double> apply_matrix(
+      const boba::Matrix<space, double>& matrix,
+      const boba::TensorTrain<D, Space, double>& values, size_t mode)
+   {
+      boba_always_assert(mode < D, "Invalid spatial mode.");
+      boba_always_assert_equal(values.sizes(mode), matrix.cols(),
+                               "Spatial extent does not match the FE matrix.");
+      boba::Matrix<Space, double> local_matrix = matrix;
+      auto result = values;
+      result.cores[mode] = boba::tensor_contraction<1>(
+         {'o', 'i'}, local_matrix, {'l', 'i', 'r'}, values.cores[mode],
+         {'l', 'o', 'r'});
+      return result;
    }
 };
 

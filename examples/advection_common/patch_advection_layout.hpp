@@ -17,41 +17,36 @@ using TrainMatrix = boba::TensorTrainMatrix<2, boba::default_execution_space, do
 using BlockTrain = boba::BlockVector<Train>;
 using BlockTrainMatrix = boba::BlockOperator<TrainMatrix>;
 
-/** Map the DG degrees of freedom in each NURBS patch to two tensor modes. */
+/** @brief Describe equal square NURBS patches and their shared tensor/FE map. */
 struct PatchLayout
 {
+  tensor_fem::TensorFESMap dof_map;
   size_t patches;
   size_t side;
   size_t basis;
   size_t mode_size;
   size_t patch_dofs;
   size_t elements_per_patch;
-  std::vector<std::vector<int>> to_mfem;
-  std::vector<size_t> patch_of_dof;
-  std::vector<size_t> local_of_dof;
 
+  /** @brief Build current NURBS membership before converting the mesh geometry. */
   PatchLayout(const mfem::Mesh& mesh, const mfem::FiniteElementSpace& fes,
               size_t order, size_t patch_count)
-    : patches(patch_count),
-      side(static_cast<size_t>(std::sqrt(mesh.GetNE() / patches))),
-      basis(order + 1), mode_size(side * basis),
-      patch_dofs(mode_size * mode_size),
-      elements_per_patch(side * side),
-      to_mfem(patches, std::vector<int>(patch_dofs, -1)),
-      patch_of_dof(static_cast<size_t>(fes.GetVSize()), patches),
-      local_of_dof(static_cast<size_t>(fes.GetVSize()), patch_dofs)
+    : dof_map(make_map(mesh, fes, order, patch_count)),
+      patches(dof_map.to_mfem.size()), side(dof_map.element_shape[0]),
+      basis(dof_map.basis_size), mode_size(dof_map.tensor_shape[0]),
+      patch_dofs(mode_size * mode_size), elements_per_patch(side * side)
+  {}
+
+private:
+  /** @brief Extract current x-fastest patch membership and validate the DG map. */
+  static tensor_fem::TensorFESMap make_map(
+    const mfem::Mesh& mesh, const mfem::FiniteElementSpace& fes,
+    size_t order, size_t patches)
   {
-    boba_always_assert(patches > 0, "The mesh has no NURBS patches.");
-    boba_always_assert_equal(elements_per_patch * patches,
-                             static_cast<size_t>(mesh.GetNE()),
-                             "Each patch must have the same square element grid.");
-    boba_always_assert_equal(patch_dofs * patches,
-                             static_cast<size_t>(fes.GetVSize()),
-                             "The DG space must have disjoint patch degrees of freedom.");
-    boba_always_assert(mesh.NURBSext != nullptr,
-                       "Build the patch layout before converting NURBS geometry.");
-    // Rebuild membership from the current elements. MFEM's cached patch lists
-    // can retain entries from earlier refinement levels.
+    boba_always_assert(patches > 0 && mesh.NURBSext != nullptr,
+                       "Build the layout on a mesh with NURBS patches.");
+    const size_t side = static_cast<size_t>(std::sqrt(mesh.GetNE() / patches));
+    // Cached MFEM patch lists can retain elements from earlier refinements.
     std::vector<std::vector<int>> elements_by_patch(patches);
     for (int element = 0; element < mesh.GetNE(); ++element)
     {
@@ -60,84 +55,26 @@ struct PatchLayout
                          "An element has invalid NURBS patch membership.");
       elements_by_patch[static_cast<size_t>(patch)].push_back(element);
     }
-    // MFEM lists each patch's elements with the first coordinate fastest.
-    // Pair each basis coordinate with its element coordinate in a tensor mode.
-    const boba::Multiindexer<2> patch_elements({side, side});
-    const boba::Multiindexer<2> element_dofs({basis, basis});
-    const boba::Multiindexer<4> tensor_dofs({basis, side, basis, side});
-    for (size_t patch = 0; patch < patches; ++patch)
-    {
-      const auto& elements = elements_by_patch[patch];
-      boba_always_assert_equal(elements.size(),
-                               elements_per_patch,
-                               "Each patch must have the same element count.");
-      for (size_t local_element = 0; local_element < elements_per_patch;
-           ++local_element)
-      {
-        const auto [ei, ej] = patch_elements.multiindex(local_element);
-        const int element = elements[local_element];
-        mfem::Array<int> dofs;
-        fes.GetElementDofs(element, dofs);
-        boba_always_assert_equal(dofs.Size(), static_cast<int>(basis * basis),
-                                 "Expected a tensor-product DG element.");
-        for (size_t lj = 0; lj < basis; ++lj)
-        {
-          for (size_t li = 0; li < basis; ++li)
-          {
-            const size_t local = tensor_dofs.index({li, ei, lj, ej});
-            const int global = dofs[static_cast<int>(
-              element_dofs.index({li, lj}))];
-            boba_always_assert(global >= 0 && global < fes.GetVSize(),
-                               "Unexpected signed DG degree of freedom.");
-            boba_always_assert(to_mfem[patch][local] == -1,
-                               "A patch degree of freedom was assigned twice.");
-            to_mfem[patch][local] = global;
-            patch_of_dof[static_cast<size_t>(global)] = patch;
-            local_of_dof[static_cast<size_t>(global)] = local;
-          }
-        }
-      }
-    }
-    boba_always_assert(std::all_of(patch_of_dof.begin(), patch_of_dof.end(),
-      [this](size_t patch) { return patch < patches; }),
-      "Every DG degree of freedom must belong to a patch.");
+    tensor_fem::TensorFESMap map(fes, {side, side}, elements_by_patch);
+    boba_always_assert_equal(map.basis_size, order + 1, "Unexpected DG polynomial order.");
+    return map;
   }
 };
 
-/** Convert an MFEM-ordered vector to equal-sized tensor-product patch vectors. */
+/** @brief Gather an MFEM vector into owned host tensor-product patch vectors. */
 inline boba::BlockVector<Vector> split_vector(const mfem::Vector& input,
-                                               const PatchLayout& layout)
+                                             const PatchLayout& layout)
 {
-  boba_always_assert_equal(input.Size(),
-                           static_cast<int>(layout.patches * layout.patch_dofs),
-                           "The vector size does not match the patch layout.");
-  boba::BlockVector<Vector> result(layout.patches);
-  for (size_t patch = 0; patch < layout.patches; ++patch)
-  {
-    result(patch).resize({layout.patch_dofs});
-    auto view = result(patch).view();
-    for (size_t local = 0; local < layout.patch_dofs; ++local)
-    {
-      view(local) = input(layout.to_mfem[patch][local]);
-    }
-  }
-  return result;
+  return tensor_fem::mfem_to_tensor_blocks<boba::host_space>(input, layout.dof_map);
 }
 
-/** Reassemble patch vectors in the finite element space's global ordering. */
+/** @brief Scatter patch vectors to a host BoBa vector in global FE DOF order. */
 inline Vector join_vector(const boba::BlockVector<Vector>& input,
                           const PatchLayout& layout)
 {
-  Vector result({layout.patches * layout.patch_dofs});
-  auto view = result.view();
-  for (size_t patch = 0; patch < layout.patches; ++patch)
-  {
-    auto block = input(patch).const_view();
-    for (size_t local = 0; local < layout.patch_dofs; ++local)
-    {
-      view(static_cast<size_t>(layout.to_mfem[patch][local])) = block(local);
-    }
-  }
+  const auto values = tensor_fem::tensor_blocks_to_mfem(input, layout.dof_map);
+  Vector result({static_cast<size_t>(values.Size())});
+  std::copy(values.GetData(), values.GetData() + values.Size(), result.data());
   return result;
 }
 
