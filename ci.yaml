@@ -61,6 +61,14 @@
     centered_sides_and_exact_solution:
       inputs: " "
 
+  test_explicit_integrators:
+    callbacks_and_state_types:
+      inputs: " "
+
+  test_implicit_integrators:
+    stages_mass_form_and_coupled_states:
+      inputs: " "
+
   example_advection:
     # No scheme flags run and compare all three schemes.
     kronecker_sum_lowmem:
@@ -153,7 +161,9 @@
     wall_source_cardinal:
       inputs: "--bc_type wall_source --theta 0 --explicit_tt --explicit_full --max_l2_error 2.3"
     diagonal_all_schemes:
-      inputs: "--max_l2_error 1.4 --max_implicit_difference 0.01"
+      # SDIRK2 reconstructs its first increment from the solved stage; control
+      # accumulated solve error more tightly than the final comparison bound.
+      inputs: "--amen_tolerance 0.001 --max_implicit_residual 0.001 --max_l2_error 1.4 --max_implicit_difference 0.01"
     theta_0:
       inputs: "--theta 0 --explicit_tt --explicit_full --max_l2_error 0.7"
     theta_pi_over_2:

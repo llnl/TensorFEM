@@ -114,7 +114,37 @@ time error, which better matches the mesh discretization error at these
 resolutions.
 The reusable linear tensor train step and checked AMEn solve live in
 `include/tensorfem/tensor_fem_implicit.hpp`, included by `tensor_fem.hpp`.
-The SSP RK3 step lives in `include/tensorfem/tensor_fem_explicit.hpp`.
+The shared implicit stages accept a solver callback:
+
+```cpp
+state = tensor_fem::step_implicit(state, time, dt,
+    tensor_fem::ImplicitMethod::sdirk2, solve_stage);
+```
+
+`solve_stage(base, stage_time, stage_dt, guess)` solves
+`stage = base + stage_dt * rhs(stage_time, stage)`. Backward Euler, midpoint,
+and SDIRK2 support dense, TT, block TT, and caller-defined coupled states.
+The callback owns solver convergence, diagnostics, and rounding of solved stages.
+`step_linear_implicit` adapts `u' = A u + f(t)`;
+`step_linear_implicit_mass` adapts `M u' = K u + f(t)` without forming `M` inverse.
+Both linear adapters build their stage operator from the actual step length
+and reuse it for both SDIRK2 stages. Block examples use the same shared stages
+with their masked AMEn adapter.
+
+Forward Euler and SSP RK3 live in `include/tensorfem/tensor_fem_explicit.hpp`.
+Their callback overloads advance `u' = rhs(t, u)`:
+
+```cpp
+tensor_fem::step_forward_euler(rhs, time, dt, state);
+tensor_fem::step_ssp_rk3(rhs, time, dt, state);
+```
+
+The callback returns a state derivative from the stage time and a const state
+reference. States use value semantics, addition through `+=`, and scalar scaling
+through `*=`; a supplied `round()` method controls ranks after each stage.
+This supports dense, TT, block TT, and caller-defined coupled states. The linear
+operator/source overloads remain available and forward to these shared stages.
+
 Advection assembly, boundary-condition vectors, and separable operator constructors live in
 `include/tensorfem/advection.hpp`. Its `L_matrix_*`
 constructors retain their transpose and DGTrace formulation. A trailing optional

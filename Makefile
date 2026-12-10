@@ -62,6 +62,8 @@ all: \
 	test_sparse_matrices \
 	test_advection_assembly \
 	test_advection_boundary \
+	test_explicit_integrators \
+	test_implicit_integrators \
 
 #
 # TensorFEM
@@ -191,6 +193,24 @@ test_advection_boundary${NAME_FLAG}.out: test_advection_boundary${NAME_FLAG}.o b
 	${LINK} -o $@ $^ ${LIBS}
 
 test_advection_boundary${NAME_FLAG}.o: ${TENSORFEM_TOP_DIR}/tests/test_advection_boundary.cpp boba${NAME_FLAG}.o
+	${COMPILE} ${OPTS} ${DEPFLAGS} -c $< -o $@
+
+## Callback-based explicit integration checks
+test_explicit_integrators: test_explicit_integrators${NAME_FLAG}.out
+
+test_explicit_integrators${NAME_FLAG}.out: test_explicit_integrators${NAME_FLAG}.o boba${NAME_FLAG}.o
+	${LINK} -o $@ $^ ${LIBS}
+
+test_explicit_integrators${NAME_FLAG}.o: tests/test_explicit_integrators.cpp boba${NAME_FLAG}.o
+	${COMPILE} ${OPTS} ${DEPFLAGS} -c $< -o $@
+
+## Callback-based implicit integration checks
+test_implicit_integrators: test_implicit_integrators${NAME_FLAG}.out
+
+test_implicit_integrators${NAME_FLAG}.out: test_implicit_integrators${NAME_FLAG}.o boba${NAME_FLAG}.o
+	${LINK} -o $@ $^ ${LIBS}
+
+test_implicit_integrators${NAME_FLAG}.o: tests/test_implicit_integrators.cpp boba${NAME_FLAG}.o
 	${COMPILE} ${OPTS} ${DEPFLAGS} -c $< -o $@
 
 ##

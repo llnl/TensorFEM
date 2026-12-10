@@ -122,6 +122,7 @@ private:
 class CheckedAMEnBlockSolver
 {
 public:
+   /** @brief Validate block AMEn settings and seed reproducible stage solves. */
    explicit CheckedAMEnBlockSolver(AMEnSolveOptions options, int random_seed)
       : options_(options), random_(random_seed)
    {
@@ -142,7 +143,14 @@ public:
       solver_.max_direct_solve_size = options_.max_direct_solve_size;
    }
 
-   /** Solve a block system, checking the uncompressed global residual. */
+   /**
+    * @brief Solve a block system and accept only a finite uncompressed relative residual.
+    *
+    * mask supplies host-space block connectivity; rhs is an owned copy.
+    * initial_guess may be null to use rhs. diagnostics records all attempts
+    * and the accepted residual. The returned blocks use the caller's space,
+    * and the solver random state advances only after acceptance.
+    */
    template<class Operator, class BlockTrain>
    BlockTrain solve(const Operator& lhs,
                     const boba::Matrix<boba::host_space, size_t>& mask,
@@ -223,76 +231,170 @@ private:
    boba::random::RandomContext random_;
 };
 
-/** @brief Available implicit methods for a linear system u' = A u + f(t). */
+/** @brief Available implicit methods; the original enum name remains supported. */
 enum class LinearImplicitMethod { backward_euler, midpoint, sdirk2 };
+using ImplicitMethod = LinearImplicitMethod;
 
+namespace detail
+{
 /**
- * @brief Advance a linear tensor-train system by one implicit time step.
+ * @brief Validate a step and return the method's diagonal stage coefficient.
  *
- * Advances u' = A u + f(t) using backward Euler, midpoint, or SDIRK2.
- * function_at(t) returns f(t) as a tensor train. solve_stage(lhs, rhs, guess)
- * solves one stage and may collect solver diagnostics; guess may be null.
- * The same left-hand operator is used for both SDIRK2 stages. Its diagonal
- * coefficient is gamma = 1 - 1/sqrt(2), making this second-order method
- * L-stable. The returned state is at time + dt.
+ * Rejects nonfinite time or dt, nonpositive dt, and unknown methods. Returns
+ * dt for backward Euler, dt / 2 for midpoint, or gamma * dt for SDIRK2.
  */
-template<class Matrix, class Train, class FunctionAt, class SolveStage>
-Train step_linear_implicit(const Matrix& spatial_operator,
-                           const Matrix& identity,
-                           const Train& old_state,
-                           double time, double dt,
-                           LinearImplicitMethod method,
-                           FunctionAt&& function_at,
-                           SolveStage&& solve_stage,
-                           const Train* first_guess = nullptr)
+inline double implicit_stage_dt(double time, double dt, ImplicitMethod method)
 {
    boba_always_assert(std::isfinite(time) && std::isfinite(dt) && dt > 0.0,
                       "Implicit stage time and step must be finite and positive.");
-   boba_always_assert(method == LinearImplicitMethod::backward_euler ||
-                      method == LinearImplicitMethod::midpoint ||
-                      method == LinearImplicitMethod::sdirk2,
-                      "Unknown linear implicit method.");
-   const double gamma = 1.0 - 1.0 / std::sqrt(2.0);
-   const double operator_dt = method == LinearImplicitMethod::sdirk2 ? gamma * dt :
-                              method == LinearImplicitMethod::midpoint ? 0.5 * dt : dt;
-   auto lhs = identity - operator_dt * spatial_operator;
-   lhs.svd_tolerance_absolute = 0.0;
-   lhs.round();
+   boba_always_assert(method == ImplicitMethod::backward_euler ||
+                      method == ImplicitMethod::midpoint ||
+                      method == ImplicitMethod::sdirk2,
+                      "Unknown implicit method.");
+   return method == ImplicitMethod::sdirk2 ? (1.0 - 1.0 / std::sqrt(2.0)) * dt :
+          method == ImplicitMethod::midpoint ? 0.5 * dt : dt;
+}
 
-   if (method == LinearImplicitMethod::sdirk2)
+/** @brief Round an arithmetic update when State supports round(), using its existing tolerances. */
+template<class State>
+void round_implicit_update(State& state)
+{
+   if constexpr (requires { state.round(); }) { state.round(); }
+}
+} // namespace detail
+
+/**
+ * @brief Advance u' = rhs(t, u) using a caller-supplied implicit stage solver.
+ *
+ * solve_stage(base, stage_time, stage_dt, guess) returns an owning State solving
+ * stage = base + stage_dt * rhs(stage_time, stage). The optional guess pointer
+ * is valid during the callback; SDIRK2 uses its first stage as the second guess.
+ * The solver owns convergence checks, solved-stage rounding, and diagnostics.
+ *
+ * State needs value semantics, operator+=, and scalar operator*=. This supports
+ * dense, TT, block TT, and caller-defined coupled states. If round() is present,
+ * it controls the intermediate SDIRK2 increment and the final midpoint update.
+ * Midpoint solves at time + dt / 2 and returns 2 * stage - old_state. SDIRK2
+ * uses gamma = 1 - 1/sqrt(2) and is stiffly accurate and L-stable.
+ *
+ * Choose stage solve tolerances to control accumulated integration error.
+ * In SDIRK2, an inexact first stage contributes its solve defect to the second
+ * base through `(stage_one - old_state) * (1 - gamma) / gamma`. A stage residual
+ * limit alone does not bound the final solution error by the same tolerance.
+ *
+ * @code
+ * state = tensor_fem::step_implicit(state, time, dt,
+ *    tensor_fem::ImplicitMethod::sdirk2, solve_stage);
+ * @endcode
+ */
+template<class State, class SolveStage>
+State step_implicit(const State& old_state, double time, double dt,
+                    ImplicitMethod method, SolveStage&& solve_stage,
+                    const State* first_guess = nullptr)
+{
+   const double stage_dt = detail::implicit_stage_dt(time, dt, method);
+   if (method == ImplicitMethod::backward_euler)
    {
-      const double first_time = time + gamma * dt;
-      auto rhs_one = old_state;
-      auto function_one = function_at(first_time);
-      auto scaled_function_one = function_one;
-      scaled_function_one *= gamma * dt;
-      rhs_one += scaled_function_one;
-      auto stage_one = solve_stage(lhs, std::move(rhs_one), first_guess);
-
-      auto stage_update = spatial_operator * stage_one;
-      stage_update += function_one;
-      stage_update.round();
-      stage_update *= (1.0 - gamma) * dt;
-      auto rhs_two = old_state + stage_update;
-      auto function_two = function_at(time + dt);
-      function_two *= gamma * dt;
-      rhs_two += function_two;
-      return solve_stage(lhs, std::move(rhs_two), &stage_one);
+      return solve_stage(old_state, time + dt, stage_dt, first_guess);
    }
 
-   auto rhs = old_state;
-   if (method == LinearImplicitMethod::midpoint)
+   const double first_time = time + stage_dt;
+   State stage_one = solve_stage(old_state, first_time, stage_dt, first_guess);
+   auto old_update = old_state;
+   old_update *= -1.0;
+   if (method == ImplicitMethod::midpoint)
    {
-      auto advection_update = spatial_operator * old_state;
-      advection_update *= operator_dt;
-      rhs += advection_update;
+      stage_one *= 2.0;
+      stage_one += old_update;
+      detail::round_implicit_update(stage_one);
+      return stage_one;
    }
-   const double function_time = time +
-      (method == LinearImplicitMethod::midpoint ? 0.5 : 1.0) * dt;
-   auto function_value = function_at(function_time);
-   function_value *= dt;
-   rhs += function_value;
-   return solve_stage(lhs, std::move(rhs), first_guess);
+
+   auto increment = stage_one;
+   increment += old_update;
+   detail::round_implicit_update(increment);
+   increment *= (dt - stage_dt) / stage_dt;
+   auto base_two = old_state;
+   base_two += increment;
+   return solve_stage(base_two, time + dt, stage_dt, &stage_one);
+}
+
+namespace detail
+{
+/**
+ * @brief Adapt shared implicit stages to linear solves with a supplied mass action.
+ *
+ * apply_mass(base) returns M * base, or a copy for the mass-inverted form.
+ * function_at supplies f(t), and solve_stage solves the resulting lhs/rhs pair
+ * with an optional initial guess. Builds and rounds M - stage_dt * K once per
+ * step; both SDIRK2 stages share it. Returns the state at time + dt.
+ */
+template<class Matrix, class State, class ApplyMass, class FunctionAt, class SolveStage>
+State step_linear_implicit_impl(const Matrix& spatial_operator, const Matrix& mass,
+                                const State& old_state, double time, double dt,
+                                ImplicitMethod method, ApplyMass&& apply_mass,
+                                FunctionAt&& function_at, SolveStage&& solve_stage,
+                                const State* first_guess)
+{
+   const double stage_dt = implicit_stage_dt(time, dt, method);
+   auto lhs = mass - stage_dt * spatial_operator;
+   if constexpr (requires { lhs.svd_tolerance_absolute = 0.0; })
+   {
+      lhs.svd_tolerance_absolute = 0.0;
+   }
+   round_implicit_update(lhs);
+   // Form each stage load from its base and forcing; the caller checks the solve.
+   auto solve = [&](const State& base, double stage_time, double coefficient,
+                    const State* guess)
+   {
+      State rhs = apply_mass(base);
+      State forcing = function_at(stage_time);
+      forcing *= coefficient;
+      rhs += forcing;
+      return solve_stage(lhs, std::move(rhs), guess);
+   };
+   return step_implicit(old_state, time, dt, method, solve, first_guess);
+}
+} // namespace detail
+
+/**
+ * @brief Advance the mass-inverted linear system u' = A u + f(t).
+ *
+ * function_at(t) returns f(t) as a State. solve_stage(lhs, rhs, guess) solves
+ * lhs * stage = rhs and may collect diagnostics; guess may be null. identity
+ * must represent I. Both SDIRK2 stages share I - gamma * dt * A. The returned
+ * state is at time + dt. This preserves the original linear entry point.
+ */
+template<class Matrix, class State, class FunctionAt, class SolveStage>
+State step_linear_implicit(const Matrix& spatial_operator, const Matrix& identity,
+                           const State& old_state, double time, double dt,
+                           LinearImplicitMethod method, FunctionAt&& function_at,
+                           SolveStage&& solve_stage, const State* first_guess = nullptr)
+{
+   auto apply_mass = [](const State& base) { return base; };
+   return detail::step_linear_implicit_impl(spatial_operator, identity, old_state,
+      time, dt, method, apply_mass, std::forward<FunctionAt>(function_at),
+      std::forward<SolveStage>(solve_stage), first_guess);
+}
+
+/**
+ * @brief Advance M u' = K u + f(t) without explicitly applying M inverse.
+ *
+ * Forms M - stage_dt * K once per step and M * base + stage_dt * f(stage_time)
+ * for each stage. function_at and solve_stage follow step_linear_implicit's
+ * interface; dense, TT, and block representations use their own linear solver.
+ */
+template<class Matrix, class State, class FunctionAt, class SolveStage>
+State step_linear_implicit_mass(const Matrix& spatial_operator, const Matrix& mass,
+                                const State& old_state, double time, double dt,
+                                ImplicitMethod method, FunctionAt&& function_at,
+                                SolveStage&& solve_stage,
+                                const State* first_guess = nullptr)
+{
+   auto apply_mass = [&](const State& base) { return mass * base; };
+   return detail::step_linear_implicit_impl(spatial_operator, mass, old_state,
+      time, dt, method, apply_mass, std::forward<FunctionAt>(function_at),
+      std::forward<SolveStage>(solve_stage), first_guess);
 }
 
 } // namespace tensor_fem

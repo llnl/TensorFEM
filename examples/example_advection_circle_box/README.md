@@ -80,6 +80,9 @@ the exact-solution L2 error; cases with both explicit schemes also compare
 the block tensor train with the full discretization after every step.
 At the default angle and final time, the bump's explicit L2 error decreases
 from about 1.15 at refinement 1 to 0.70 at refinement 2.
-The longer midpoint CI case uses `--amen_tolerance 0.001` and
-`--max_implicit_residual 0.001` to keep accumulated solve error within its
-implicit/full comparison limit.
+The diagonal SDIRK2 and longer midpoint CI cases use `--amen_tolerance 0.001`
+and `--max_implicit_residual 0.001` to keep accumulated solve error within their
+`0.01` implicit/full comparison limit. SDIRK2 reconstructs its first increment
+from the solved stage, so the stage solve error also contributes to the second
+stage's load. The default `0.01` solve tolerance is too loose for the diagonal
+case's tighter final comparison.

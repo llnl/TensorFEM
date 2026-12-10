@@ -4,11 +4,13 @@
 
 #include "patch_advection_operators.hpp"
 #include "boundary_functions.hpp"
+#include "../../include/tensorfem/tensor_fem_implicit.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -38,22 +40,24 @@ ImplicitRunStats run_implicit(const BlockOperator& spatial,
 {
   ImplicitRunStats stats;
   double time = 0.0;
-  const double gamma = 1.0 - 1.0 / std::sqrt(2.0);
   while (time < end_time)
   {
     const double remaining = end_time - time;
     const double dt = std::min(max_dt, remaining);
     const auto start = std::chrono::steady_clock::now();
-    const double stage_scale = method == tensor_fem::LinearImplicitMethod::sdirk2 ?
-                               gamma * dt :
-                               method == tensor_fem::LinearImplicitMethod::midpoint ?
-                               0.5 * dt : dt;
-    auto lhs = make_stage_operator(spatial, layout, stage_scale);
+    std::optional<BlockOperator> lhs;
     bool retried = false;
-    auto solve_stage = [&](BlockTrain rhs, const BlockTrain* guess)
+    // Solve stage = base + stage_dt * (spatial * stage + source * p(stage_time)).
+    // Cache this step's operator for SDIRK2's second stage; accumulate AMEn
+    // diagnostics without accepting an unchecked solve or reusing a previous dt.
+    auto solve_stage = [&](const BlockTrain& base, double stage_time,
+                           double stage_dt, const BlockTrain* guess)
     {
+      if (!lhs) { lhs.emplace(make_stage_operator(spatial, layout, stage_dt)); }
+      auto rhs = base;
+      rhs += source * (stage_dt * time_function(stage_time));
       tensor_fem::AMEnSolveDiagnostics diagnostics;
-      auto answer = solver.solve(lhs.blocks, lhs.mask, std::move(rhs), guess,
+      auto answer = solver.solve(lhs->blocks, lhs->mask, std::move(rhs), guess,
                                  diagnostics);
       stats.solve_attempts += diagnostics.attempts;
       stats.max_relative_residual = std::max(stats.max_relative_residual,
@@ -61,37 +65,8 @@ ImplicitRunStats run_implicit(const BlockOperator& spatial,
       retried = retried || diagnostics.retried;
       return answer;
     };
-    auto function_at = [&](double source_time)
-    {
-      return source * time_function(source_time);
-    };
     const BlockTrain* first_guess = stats.steps == 0 ? nullptr : &state;
-    if (method == tensor_fem::LinearImplicitMethod::sdirk2)
-    {
-      auto function_one = function_at(time + gamma * dt);
-      auto rhs_one = state + function_one * (gamma * dt);
-      auto stage_one = solve_stage(std::move(rhs_one), first_guess);
-      auto update = spatial * stage_one;
-      update += function_one;
-      update *= (1.0 - gamma) * dt;
-      auto rhs_two = state + update;
-      rhs_two += function_at(time + dt) * (gamma * dt);
-      state = solve_stage(std::move(rhs_two), &stage_one);
-    }
-    else
-    {
-      auto rhs = state;
-      if (method == tensor_fem::LinearImplicitMethod::midpoint)
-      {
-        auto update = spatial * state;
-        update *= 0.5 * dt;
-        rhs += update;
-      }
-      const double function_time = method ==
-        tensor_fem::LinearImplicitMethod::midpoint ? time + 0.5 * dt : time + dt;
-      rhs += function_at(function_time) * dt;
-      state = solve_stage(std::move(rhs), first_guess);
-    }
+    state = tensor_fem::step_implicit(state, time, dt, method, solve_stage, first_guess);
     if (retried) { ++stats.retried_steps; }
     stats.runtime_seconds += std::chrono::duration<double>(
       std::chrono::steady_clock::now() - start).count();
