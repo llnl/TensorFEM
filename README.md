@@ -41,6 +41,7 @@ Please see [tpls/README.md](tpls/README.md) to install the third-party libraries
 Before starting with TensorFEM, we recommend that you are familiar with BoBa and MFEM.
 
 The [advection example](examples/example_advection/README.md) solves an advection problem with a zero initial condition and prescribed boundary conditions using explicit tensor train, explicit full, and implicit AMEn schemes. Its README describes the equations, scheme options, accuracy checks, and convergence sweep.
+
 Start GLVis with `glvis` in a separate terminal on the same host before using `--visualize`.
 Note - on LC systems you must launch the glvis server on the same node on which you are running the TensorFEM executable. 
 ```
@@ -53,4 +54,4 @@ To view them without a server, run `glvis -m example_advection.mesh -g example_a
 Once you have the GLVis plots of the solution, we recommend the following options:
 - Flatten the plot (Hold Ctrl -)
 - Turn off the light (l)
-- F7 for setting the bounds is also helpful
+- F7 for setting the bounds is also helpful.

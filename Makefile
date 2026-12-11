@@ -59,6 +59,7 @@ all: \
 	example_advection_star \
 	example_advection_circle_box \
 	example_advection_empty_box \
+	example_advection_block_cartesian \
 	test_sparse_matrices \
 	test_tensor_fes_map \
 	test_fes_quadrature_map \
@@ -159,6 +160,19 @@ example_advection_empty_box${NAME_FLAG}.out: example_advection_empty_box${NAME_F
 	${LINK} -o $@ $^ ${LIBS}
 
 example_advection_empty_box${NAME_FLAG}.o: ${EXAMPLES_DIR}/example_advection_empty_box/example_advection_empty_box.cpp tensor_fem${NAME_FLAG}.o boba${NAME_FLAG}.o
+	${COMPILE} ${OPTS} ${DEPFLAGS} -c $< -o $@
+
+##
+## example_advection_block_cartesian
+##
+
+example_advection_block_cartesian: example_advection_block_cartesian${NAME_FLAG}.out
+	echo "Done making $@${NAME_FLAG}.out"
+
+example_advection_block_cartesian${NAME_FLAG}.out: example_advection_block_cartesian${NAME_FLAG}.o boba${NAME_FLAG}.o
+	${LINK} -o $@ $^ ${LIBS}
+
+example_advection_block_cartesian${NAME_FLAG}.o: ${EXAMPLES_DIR}/example_advection_block_cartesian/example_advection_block_cartesian.cpp tensor_fem${NAME_FLAG}.o boba${NAME_FLAG}.o
 	${COMPILE} ${OPTS} ${DEPFLAGS} -c $< -o $@
 
 ## tutorial_qpt_extraction

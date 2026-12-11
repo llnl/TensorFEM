@@ -5,8 +5,9 @@
  * @brief Shared driver for DG advection with prescribed values on NURBS patch meshes.
  *
  * Used by the five-patch star (star_nurbs.mesh), the 32-patch square with
- * curved interior interfaces (circle_box.mesh), and the 16-patch square
- * with straight interfaces (empty_box.mesh). Each example selects its mesh
+ * curved interior interfaces (circle_box.mesh), the 16-patch square
+ * with straight interfaces (empty_box.mesh), and the 49-patch Cartesian square
+ * (block_cartesian.mesh). Each example selects its mesh
  * and defaults; this driver supplies boundary conditions, time stepping,
  * exact-solution checks, and comparisons with the full discretization.
  */

@@ -233,3 +233,19 @@
       inputs: "--theta 3.141592653589793 --implicit_tt --implicit_method backward_euler --max_l2_error 1.3"
     midpoint_after_function_interval:
       inputs: "--end_time 12 --implicit_method midpoint --implicit_cfl 0.5 --max_l2_error 1.65 --max_implicit_difference 0.01"
+
+  example_advection_block_cartesian:
+    # Smooth characteristic inflow on [0,7]^2; every step compares the coupled
+    # block TT update with the full MFEM discretization. The decreasing L2
+    # bounds allow modest margin above measured errors 0.398, 0.188, and 0.0524.
+    diagonal:
+      inputs: "--refinement 1 --explicit_tt --explicit_full --max_l2_error 0.45"
+    refined_blocks:
+      # Halving h must meet a tighter exact-solution bound for both schemes.
+      inputs: "--refinement 2 --explicit_tt --explicit_full --max_l2_error 0.21"
+    refined_thrice:
+      # Resolve the order-one DG spatial convergence with a third grid size.
+      inputs: "--refinement 3 --explicit_tt --explicit_full --max_l2_error 0.06"
+    theta_0:
+      # Cardinal flow exercises only the patch couplings in the x direction.
+      inputs: "--theta 0 --explicit_tt --explicit_full --max_l2_error 0.23"
